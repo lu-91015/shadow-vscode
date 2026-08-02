@@ -1,0 +1,221 @@
+{
+  "name": "shadow",
+  "displayName": "Shadow Language Support",
+  "description": "Shadow language support for VSCode - syntax highlighting, code completion, diagnostics, and more",
+  "version": "0.3.0",
+  "publisher": "shadow-lang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters",
+    "Formatters"
+  ],
+  "activationEvents": [
+    "onLanguage:shadow",
+    "workspaceContains:**/*.shadow"
+  ],
+  "main": "./dist/extension.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shadow-lang/shadow-vscode.git"
+  },
+  "scripts": {
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "package": "vsce package",
+    "build": "node esbuild.js --production"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0",
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.0",
+    "esbuild": "^0.20.0",
+    "@vscode/vsce": "^2.22.0"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "shadow",
+        "aliases": [
+          "Shadow",
+          "shadow"
+        ],
+        "extensions": [
+          ".shadow"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "shadow",
+        "scopeName": "source.shadow",
+        "path": "./syntaxes/shadow.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "shadow",
+        "path": "./snippets/shadow.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "shadow.showOutput",
+        "title": "Shadow: Show Output",
+        "category": "Shadow"
+      },
+      {
+        "command": "shadow.restartServer",
+        "title": "Shadow: Restart Language Server",
+        "category": "Shadow"
+      },
+      {
+        "command": "shadow.packSpk",
+        "title": "Shadow: Pack SPK Package",
+        "category": "Shadow"
+      },
+      {
+        "command": "shadow.unpackSpk",
+        "title": "Shadow: Unpack SPK Package",
+        "category": "Shadow"
+      },
+      {
+        "command": "shadow.listSpk",
+        "title": "Shadow: List SPK Package Contents",
+        "category": "Shadow"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "shadow.showOutput",
+          "when": "shadow.activated"
+        },
+        {
+          "command": "shadow.restartServer",
+          "when": "shadow.activated"
+        },
+        {
+          "command": "shadow.packSpk",
+          "when": "shadow.activated"
+        },
+        {
+          "command": "shadow.unpackSpk",
+          "when": "shadow.activated"
+        },
+        {
+          "command": "shadow.listSpk",
+          "when": "shadow.activated"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "shadow.packSpk",
+          "when": "explorerResourceIsFolder && shadow.activated",
+          "group": "shadow@1"
+        },
+        {
+          "command": "shadow.unpackSpk",
+          "when": "resourceExtname == '.spk' && shadow.activated",
+          "group": "shadow@1"
+        },
+        {
+          "command": "shadow.listSpk",
+          "when": "resourceExtname == '.spk' && shadow.activated",
+          "group": "shadow@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Shadow",
+      "properties": {
+        "shadow.compilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Shadow 编译器 (s03.exe) 的路径。留空则自动检测。",
+          "scope": "machine"
+        },
+        "shadow.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "语言服务器的日志级别。",
+          "scope": "window",
+          "enumDescriptions": [
+            "不记录任何日志",
+            "仅记录请求/响应的方法名",
+            "记录完整的请求/响应 JSON 内容"
+          ]
+        },
+        "shadow.formatting.tabSize": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "格式化时每个缩进级别使用的空格数。",
+          "scope": "window"
+        },
+        "shadow.formatting.insertSpaces": {
+          "type": "boolean",
+          "default": true,
+          "description": "使用空格代替 Tab 字符进行缩进。",
+          "scope": "window"
+        },
+        "shadow.diagnostics.warnOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "仅警告模式：将所有 Error 级别的诊断降级为 Warning。",
+          "scope": "window"
+        },
+        "shadow.diagnostics.maxItems": {
+          "type": "number",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "每个文件推送的最大诊断条目数。",
+          "scope": "window"
+        },
+        "shadow.completion.keywords": {
+          "type": "boolean",
+          "default": true,
+          "description": "补全列表中是否包含语言关键字。",
+          "scope": "window"
+        },
+        "shadow.completion.maxItems": {
+          "type": "number",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200,
+          "description": "补全列表中显示的最大条目数。",
+          "scope": "window"
+        },
+        "shadow.workspace.maxScanDepth": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "description": "工作区符号搜索和跨文件引用查找时的目录递归扫描最大深度。",
+          "scope": "window"
+        },
+        "shadow.inlayHints.letOnly": {
+          "type": "boolean",
+          "default": true,
+          "description": "仅在 let 绑定的变量名后显示推断类型提示，跳过子表达式和语句级别的提示。关闭后显示所有节点的类型提示。",
+          "scope": "window"
+        }
+      }
+    }
+  }
+}
