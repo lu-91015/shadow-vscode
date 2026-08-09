@@ -2,7 +2,7 @@
   "name": "shadow",
   "displayName": "Shadow Language Support",
   "description": "Shadow language support for VSCode - syntax highlighting, code completion, diagnostics, and more",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "publisher": "shadow-lang",
   "license": "MIT",
   "engines": {
@@ -30,14 +30,15 @@
     "build": "node esbuild.js --production"
   },
   "dependencies": {
+    "@esbuild/win32-x64": "^0.20.0",
     "vscode-languageclient": "^9.0.1"
   },
   "devDependencies": {
-    "@types/vscode": "^1.85.0",
     "@types/node": "^20.11.0",
-    "typescript": "^5.3.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^2.22.0",
     "esbuild": "^0.20.0",
-    "@vscode/vsce": "^2.22.0"
+    "typescript": "^5.3.0"
   },
   "contributes": {
     "languages": [
@@ -58,6 +59,46 @@
         "language": "shadow",
         "scopeName": "source.shadow",
         "path": "./syntaxes/shadow.tmLanguage.json"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "shadow",
+        "scopes": {
+          "keyword": [
+            "keyword.control.shadow"
+          ],
+          "variable": [
+            "variable.other.shadow"
+          ],
+          "function": [
+            "entity.name.function.shadow"
+          ],
+          "struct": [
+            "entity.name.type.shadow"
+          ],
+          "enum": [
+            "entity.name.type.shadow"
+          ],
+          "string": [
+            "string.quoted.double.shadow"
+          ],
+          "number": [
+            "constant.numeric.shadow"
+          ],
+          "type": [
+            "entity.name.type.shadow"
+          ],
+          "comment": [
+            "comment.line.shadow"
+          ],
+          "function:bold": [
+            "entity.name.function.shadow"
+          ],
+          "function:declaration": [
+            "entity.name.function.shadow"
+          ]
+        }
       }
     ],
     "snippets": [
@@ -140,7 +181,7 @@
         "shadow.compilerPath": {
           "type": "string",
           "default": "",
-          "description": "Shadow 编译器 (s03.exe) 的路径。留空则自动检测。",
+          "description": "Shadow 编译器 (shadow.exe) 的路径。留空则自动检测（优先级：环境变量 SHADOW_COMPILER / SHADOW_HOME > 本配置 > 开发目录 > 工作区 > PATH）。",
           "scope": "machine"
         },
         "shadow.trace.server": {
@@ -214,6 +255,55 @@
           "default": true,
           "description": "仅在 let 绑定的变量名后显示推断类型提示，跳过子表达式和语句级别的提示。关闭后显示所有节点的类型提示。",
           "scope": "window"
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[shadow]": {
+        "editor.semanticTokenColorCustomizations": {
+          "enabled": true,
+          "rules": {
+            "keyword": {
+              "foreground": "#C586C0"
+            },
+            "variable": {
+              "foreground": "#9CDCFE"
+            },
+            "function": {
+              "foreground": "#DCDCAA"
+            },
+            "function:bold": {
+              "foreground": "#DCDCAA",
+              "fontStyle": "bold"
+            },
+            "function:declaration": {
+              "foreground": "#DCDCAA",
+              "fontStyle": ""
+            },
+            "function:declaration:unused": {
+              "foreground": "#6A737D",
+              "fontStyle": ""
+            },
+            "struct": {
+              "foreground": "#4EC9B0"
+            },
+            "enum": {
+              "foreground": "#4EC9B0"
+            },
+            "string": {
+              "foreground": "#CE9178"
+            },
+            "number": {
+              "foreground": "#B5CEA8"
+            },
+            "type": {
+              "foreground": "#4EC9B0"
+            },
+            "comment": {
+              "foreground": "#6A737D",
+              "fontStyle": "italic"
+            }
+          }
         }
       }
     }

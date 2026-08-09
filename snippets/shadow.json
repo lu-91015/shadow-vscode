@@ -1,0 +1,102 @@
+{
+  "fn": {
+    "prefix": "fn",
+    "body": "kimo ${1:name}(${2:params}) -> ${3:int} {\n\t${4:body}\n}",
+    "description": "函数定义"
+  },
+  "pfn": {
+    "prefix": "pfn",
+    "body": "pub kimo ${1:name}(${2:params}) -> ${3:int} {\n\t${4:body}\n}",
+    "description": "公开函数定义"
+  },
+  "main": {
+    "prefix": "main",
+    "body": "kimo main() -> int {\n\t${1:body}\n\treturn 0;\n}",
+    "description": "主入口函数"
+  },
+  "struct": {
+    "prefix": "struct",
+    "body": "pub struct ${1:Name} {\n\t${2:field}: ${3:int};\n}",
+    "description": "结构体定义"
+  },
+  "enum": {
+    "prefix": "enum",
+    "body": "pub enum ${1:Name} {\n\t${2:Variant1},\n\t${3:Variant2},\n}",
+    "description": "枚举定义"
+  },
+  "trait": {
+    "prefix": "trait",
+    "body": "trait ${1:Name} {\n\tkimo ${2:method}(self: Self) -> ${3:int};\n}",
+    "description": "trait 定义"
+  },
+  "impl": {
+    "prefix": "impl",
+    "body": "impl ${1:Trait} for ${2:Type} {\n\tkimo ${3:method}(self: ${2:Type}) -> ${4:int} {\n\t\t${5:body}\n\t}\n}",
+    "description": "trait 实现块"
+  },
+  "if": {
+    "prefix": "if",
+    "body": "if (${1:condition}) {\n\t${2:body}\n}",
+    "description": "if 语句"
+  },
+  "ife": {
+    "prefix": "ife",
+    "body": "if (${1:condition}) {\n\t${2:body}\n} else {\n\t${3:else_body}\n}",
+    "description": "if-else 语句"
+  },
+  "while": {
+    "prefix": "while",
+    "body": "while (${1:condition}) {\n\t${2:body}\n}",
+    "description": "while 循环"
+  },
+  "for": {
+    "prefix": "for",
+    "body": "for (${1:item} in ${2:iterable}) {\n\t${3:body}\n}",
+    "description": "for 循环"
+  },
+  "match": {
+    "prefix": "match",
+    "body": "match ${1:expr} {\n\t${2:pattern} => ${3:result},\n\t_ => ${4:default},\n}",
+    "description": "match 表达式"
+  },
+  "let": {
+    "prefix": "let",
+    "body": "let ${1:name} = ${2:value};",
+    "description": "变量声明"
+  },
+  "ret": {
+    "prefix": "ret",
+    "body": "return ${1:value};",
+    "description": "return 语句"
+  },
+  "try": {
+    "prefix": "try",
+    "body": "try {\n\t${1:body}\n} catch {\n\t${2:catch_body}\n}",
+    "description": "try-catch 语句"
+  },
+  "import": {
+    "prefix": "import",
+    "body": "import \"${1:module}\";",
+    "description": "import 语句"
+  },
+  "dsb": {
+    "prefix": "dsb",
+    "body": "dsb ${1:module_name};",
+    "description": "模块声明"
+  },
+  "with": {
+    "prefix": "with",
+    "body": "with ${1:resource} {\n\t${2:body}\n}",
+    "description": "with 资源语句"
+  },
+  "defer": {
+    "prefix": "defer",
+    "body": "defer ${1:statement};",
+    "description": "defer 延迟语句"
+  },
+  "new": {
+    "prefix": "new",
+    "body": "new ${1:Type}{${2:field}: ${3:value}}",
+    "description": "结构体实例化"
+  }
+}
