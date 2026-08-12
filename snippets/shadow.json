@@ -76,7 +76,7 @@
   },
   "import": {
     "prefix": "import",
-    "body": "import \"${1:module}\";",
+    "body": "import ${1:module};",
     "description": "import 语句"
   },
   "dsb": {
