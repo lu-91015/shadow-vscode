@@ -40,6 +40,71 @@ let outputChannel: vscode.OutputChannel | undefined;
 let statusBarItem: vscode.StatusBarItem | undefined;
 
 // ============================================================================
+// 内置/本文件函数文档（免 LSP 解析的即时 hover）
+// ============================================================================
+
+interface BuiltinDoc {
+    kind: string;
+    signature: string;
+    doc: string;
+}
+
+/** 静态内置函数文档（来自 data/builtin-docs.json，由 scripts/gen-builtin-docs.mjs 生成） */
+let builtinDocs: { [name: string]: BuiltinDoc } = {};
+
+/** 激活时加载内置函数文档索引一次 */
+function loadBuiltinDocs(extensionPath: string): void {
+    try {
+        const p = path.join(extensionPath, 'data', 'builtin-docs.json');
+        builtinDocs = JSON.parse(fs.readFileSync(p, 'utf8'));
+        outputChannel?.appendLine(`[信息] 已加载内置函数文档 ${Object.keys(builtinDocs).length} 条。`);
+    } catch (e) {
+        outputChannel?.appendLine(`[警告] 加载内置函数文档失败: ${e}`);
+        builtinDocs = {};
+    }
+}
+
+/** 取光标处的 Shadow 标识符 */
+function shadowWordAt(document: vscode.TextDocument, position: vscode.Position): string | undefined {
+    const range = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
+    return range ? document.getText(range) : undefined;
+}
+
+/** 在当前文档中查找某名字的定义及其上方 // 注释块（纯文本扫描，不触发编译） */
+function findLocalDoc(text: string, word: string): BuiltinDoc | undefined {
+    const lines = text.split('\n');
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('^\\s*(?:pub\\s+)?(?:kimo|let|const|struct|enum|trait|type)\\s+' + escaped + '\\b');
+    for (let i = 0; i < lines.length; i++) {
+        if (!re.test(lines[i])) { continue; }
+        const docLines: string[] = [];
+        let j = i - 1;
+        while (j >= 0) {
+            const t = lines[j].trim();
+            if (t.startsWith('//')) { docLines.unshift(t.replace(/^\/\/\s?/, '')); j--; continue; }
+            break;
+        }
+        const sig = lines[i].trim().replace(/\s*\{\s*$/, '').replace(/;\s*$/, '');
+        let kind = 'function';
+        if (/^\s*(?:pub\s+)?(?:let|const)\b/.test(lines[i])) { kind = 'variable'; }
+        else if (/^\s*(?:pub\s+)?struct\b/.test(lines[i])) { kind = 'struct'; }
+        else if (/^\s*(?:pub\s+)?enum\b/.test(lines[i])) { kind = 'enum'; }
+        else if (/^\s*(?:pub\s+)?trait\b/.test(lines[i])) { kind = 'trait'; }
+        else if (/^\s*(?:pub\s+)?type\b/.test(lines[i])) { kind = 'type'; }
+        return { kind, signature: sig, doc: docLines.join('\n') };
+    }
+    return undefined;
+}
+
+/** 用签名 + 文档构造一个 Markdown hover */
+function makeHover(doc: BuiltinDoc): vscode.Hover {
+    const md = new vscode.MarkdownString();
+    md.appendCodeblock(doc.signature, 'shadow');
+    if (doc.doc) { md.appendMarkdown('\n\n' + doc.doc); }
+    return new vscode.Hover(md);
+}
+
+// ============================================================================
 // shadow.exe 路径自动检测
 // ============================================================================
 
@@ -241,7 +306,24 @@ function createLanguageClient(compilerPath: string): LanguageClient {
         },
         // 输出通道（用于 trace 日志）
         outputChannel: outputChannel,
-        // 中间件可在此扩展（当前无自定义中间件）
+        // 中间件：接管 hover —— 内置/本文件函数即时返回，其余回退服务器
+        // （避免每个 hover 都触发一次整编译器全量编译，main.shadow 自举场景可达数百秒）
+        middleware: {
+            provideHover(document, position, token, next) {
+                const word = shadowWordAt(document, position);
+                if (word) {
+                    const bi = builtinDocs[word];
+                    if (bi && bi.signature) {
+                        return makeHover(bi);
+                    }
+                    const local = findLocalDoc(document.getText(), word);
+                    if (local) {
+                        return makeHover(local);
+                    }
+                }
+                return next(document, position, token);
+            },
+        },
     };
 
     // 创建 LanguageClient
@@ -619,6 +701,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(outputChannel);
 
     outputChannel.appendLine('[信息] Shadow 扩展正在激活...');
+
+    // 加载内置函数文档索引（供 hover 免 LSP 解析即时显示）
+    loadBuiltinDocs(context.extensionPath);
 
     // 检测 shadow.exe 编译器路径
     const compilerPath = detectCompilerPath(context);
