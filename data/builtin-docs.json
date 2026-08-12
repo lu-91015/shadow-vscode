@@ -1,1718 +1,18 @@
 {
-  "main_lsp_active": {
-    "kind": "variable",
-    "signature": "let main_lsp_active: int = 0",
-    "doc": "全局：LSP 模式标志（--lsp 入口置 1）。\nLSP 的 stdout 是 JSON-RPC 帧通道，任何裸文本输出都会破坏帧协议\n（VSCode 报 \"Header must provide a Content-Length property\"）；\n模块/编译错误在 LSP 模式经 SH-MOD001 等诊断通道呈现，不走 eprint。"
-  },
-  "main_machine_mode": {
-    "kind": "variable",
-    "signature": "let main_machine_mode: int = 0",
-    "doc": "机器可读模式（--diag-json 等供 LSP 异步 worker 消费）：置 1 时放宽面向人的 lint\n检查（如 dsb 名↔文件名一致性），保证 worker 对任意临时副本都能产出合法 JSON，\n绝不让裸报错文本污染 stdout（否则 LSP 把它当诊断 JSON 解析 → 连接断开）。"
-  },
-  "main_diag_fast": {
-    "kind": "variable",
-    "signature": "pub let main_diag_fast: int = 0",
-    "doc": "快诊断模式（--diag-fast，LSP 异步 worker 的「即时语法反馈」通道）：置 1 时\nmain_load_combined 跳过永不变的 30KB runtime_lib，且 api_check 只做 lex+parse\n（不类型检查）。语法错误（如缺分号）以 ~100ms 而非 ~1.4s 反馈。完整类型检查仍由\n普通 --diag-json worker 异步补齐。默认 0 → 与 --diag-json 完全一致，固定点安全。"
-  },
-  "main_set_diag_fast": {
-    "kind": "function",
-    "signature": "pub kimo main_set_diag_fast(v: int) -> void { main_diag_fast = v; }",
-    "doc": "跨包接口：供 lsp 包做进程内快诊断时切换 runtime_lib 跳过标志（parse-only 不需要 runtime_lib）。"
-  },
-  "main_eprint": {
-    "kind": "function",
-    "signature": "kimo main_eprint(s: string) -> void",
-    "doc": "打印错误消息。CLI 模式写 stdout；LSP 模式抑制（stdout 是帧通道，禁止裸输出）。"
-  },
-  "main_join": {
-    "kind": "function",
-    "signature": "kimo main_join(parts: array<string>) -> string",
-    "doc": "拼接多个字符串（用 str_join 避免内存问题，原则 9）"
-  },
-  "main_loaded": {
-    "kind": "variable",
-    "signature": "let main_loaded: array<string> = []",
-    "doc": "============ import 递归加载 + runtime 注入（Phase 7c）============\n0.4 编译任何程序（含自身）时，把 runtime_lib.shadow + 全部 import 模块源码\n拼接成 combined source，再进编译管线。顺序：runtime 在前（提供 shadow_* 定义），\nimport 依赖其次（被依赖者先出现），主文件最后（保留其 dsb）。\n除主文件外每个文件的 dsb 声明行删除（0.3 parse 要求 dsb 是文件第一条语句，\n拼接后重复 dsb 会报 SH-PARSE007）。import 行保留（parse 收集但 TC 不重新加载）。"
-  },
-  "main_parts": {
-    "kind": "variable",
-    "signature": "let main_parts: array<string> = []",
-    "doc": ""
-  },
-  "main_read_or_empty": {
-    "kind": "function",
-    "signature": "kimo main_read_or_empty(path: string) -> string",
-    "doc": "读文件，不存在返回 \"\""
-  },
-  "main_sbg_name": {
-    "kind": "variable",
-    "signature": "let main_sbg_name: string = \"\";              // [package] name（无 sbg = \"\"）",
-    "doc": "============ Phase 11：§3.8 模块/包机制（import 解析） ============\n§3.8.3 算法：import a.b.c → 首段 a = 模块名，剩余 b/c = 包路径。\n  ① 主模块自身：a 匹配主目录下的一级目录/文件（自举前提 B：core/lexer/parser…）；\n  ② shadow.sbg [deps]：a 匹配依赖名 → 依赖目录下解析（.spk 留 Phase 12）；\n  ③ 失败 → 报错 + 候选提示（对标 Go \"no required module provides package\"）。\n包级 DAG 循环检测：main_path_stack（当前 DFS 路径，push/pop）+ main_compiled（只加不减）。\n  菱形依赖：c 在 compiled 命中 → 跳过；不在 path_stack → 不构成环。\n目录=包：<pkg>.shadow 文件缺失时，<pkg>/ 目录存在 → 加载目录下全部 .shadow\n  （插入排序保证确定性，避免 FindFirstFile 顺序影响 fixed-point）。"
-  },
-  "main_sbg_deps_names": {
-    "kind": "variable",
-    "signature": "let main_sbg_deps_names: array<string> = []; // [deps] 依赖名（import 首段）",
-    "doc": ""
-  },
-  "main_sbg_deps_paths": {
-    "kind": "variable",
-    "signature": "let main_sbg_deps_paths: array<string> = []; // [deps] 路径（相对主目录；目录或 .spk）",
-    "doc": ""
-  },
-  "main_sbg_deps_versions": {
-    "kind": "variable",
-    "signature": "let main_sbg_deps_versions: array<string> = []; // [deps] 版本约束（\"\"=任意，semver）",
-    "doc": ""
-  },
-  "main_native_sources": {
-    "kind": "variable",
-    "signature": "let main_native_sources: array<string> = [];    // .cpp/.c 绝对路径（解包缓存目录下）",
-    "doc": "P0-2：库自带 native 文件 — 从 .spk 包内 shadow.sbg 的 [native] 节收集。\nmain_link_exe 把 sources 编译为 .o 并追加到 clang++ 链接命令。"
-  },
-  "main_native_links": {
-    "kind": "variable",
-    "signature": "let main_native_links: array<string> = [];      // -l 库名",
-    "doc": ""
-  },
-  "main_native_link_dirs": {
-    "kind": "variable",
-    "signature": "let main_native_link_dirs: array<string> = [];  // -L 搜索路径（绝对）",
-    "doc": ""
-  },
-  "main_compiled": {
-    "kind": "variable",
-    "signature": "let main_compiled: array<string> = [];       // 已编译文件 key（相对主目录，只加不减）",
-    "doc": ""
-  },
-  "main_path_stack": {
-    "kind": "variable",
-    "signature": "let main_path_stack: array<string> = [];     // 当前 DFS 路径（push/pop）",
-    "doc": ""
-  },
-  "main_resolved": {
-    "kind": "variable",
-    "signature": "let main_resolved: array<string> = [];       // 一次 import 解析出的文件 key 列表",
-    "doc": ""
-  },
-  "main_resolved_roots": {
-    "kind": "variable",
-    "signature": "let main_resolved_roots: array<string> = []; // 与 main_resolved 平行：每个文件的 project_root",
-    "doc": ""
-  },
-  "main_resolved_ns": {
-    "kind": "variable",
-    "signature": "let main_resolved_ns: array<string> = [];    // 与 main_resolved 平行：命名空间覆盖（dep/SPK 场景，空=由 key 派生）",
-    "doc": ""
-  },
-  "main_import_err": {
-    "kind": "variable",
-    "signature": "let main_import_err: string = \"\";            // 解析错误消息（非空即失败）",
-    "doc": ""
-  },
-  "main_g_lu_cache": {
-    "kind": "variable",
-    "signature": "let main_g_lu_cache: int = 1",
-    "doc": "§3.7 债务①：兼容/严格双轨已删除，0.5 恒严格态，不再有 main_g_strict 开关。\nPhase 11 .lu 函数级增量缓存开关（性能开关，不是语义双轨）。\n\n曾以「私有符号 mangle 改写不可跳过」为由置 0。复核后该理由不成立：\n缓存命中只跳过 tc_check_bodies 里的 **函数体检查**（type_checker.shadow:tc_ns_is_valid），\n而 mangle 发生在 Pass 1 声明注册（tc_reg_name_for + fd.name 回写），命中与否都照常执行。\n真正的阻塞点是另外两条，均已在本次修复：\n  ① 闭包用全局顺序计数器命名（__closure_<n>），编号随「跳过了哪些模块」漂移\n     → 改为按模块独立编号 __closure_<mod>_<n>（type_checker.shadow tc_closure_seq_next）。\n  ② 泛型判定按模块文本扫描，看不见使用方模块的实例化点\n     → 改为 AST 全程序判定 main_prog_has_generic + main_cache_revoke。\n另配套把缓存键世代从 v9_s6 提到 v10_s1，物理隔离 0.4 兼容态写下的旧缓存。"
-  },
-  "main_std_root": {
-    "kind": "variable",
-    "signature": "let main_std_root: string = \"\"",
-    "doc": "L3+ 内置标准库根目录（编译器自带 src/），用于 `import std.iter` 等。\n0.3 有此回退（main_std_dir），0.4 重写模块解析时遗漏 → `import std.xxx`\n在任意非编译器项目里都解析不到，报 \"no required module provides package\"。\n由 main_load_combined 从 argv[0] 目录向上探测 src/std/iter.shadow 得到。"
-  },
-  "tc_mod_ns": {
-    "kind": "variable",
-    "signature": "let tc_mod_ns: array<string> = []",
-    "doc": "§3.8 兼容态命名空间：每个被加载模块在 combined 源中的「起始行」（1-based）。\n由 main_load_combined 填充，供类型检查器归因每个定义为所属命名空间（FQN 解析用）。\n纯叠加层：不影响拼接出的源码内容，故不会改变编译器自举产物。"
-  },
-  "tc_mod_starts": {
-    "kind": "variable",
-    "signature": "let tc_mod_starts: array<int> = []",
-    "doc": ""
-  },
-  "tc_mod_dsb_alias": {
-    "kind": "variable",
-    "signature": "let tc_mod_dsb_alias: array<string> = []",
-    "doc": "兼容态 dsb 别名：dsb 名 → 路径派生名（0.3 用例 _dotqual_mod 文件以 dotqual_mod 访问）。\n与 tc_mod_ns 平行；严格态（路径模型）不记录。注入 tc_set_mod_dsbmap。"
-  },
-  "tc_mod_dsb_path": {
-    "kind": "variable",
-    "signature": "let tc_mod_dsb_path: array<string> = []",
-    "doc": ""
-  },
-  "main_mod_srcs": {
-    "kind": "variable",
-    "signature": "let main_mod_srcs: array<string> = []",
-    "doc": "Phase 11 函数级增量缓存（.lu）：每模块源码全文 + 源文件路径（与 tc_mod_ns 平行）。\n缓存命中模块 = 源码 djb2 hash 与 .lu 一致 → 函数体检查 + hir/mir 跳过（MIR 从缓存加载）。"
-  },
-  "main_mod_paths": {
-    "kind": "variable",
-    "signature": "let main_mod_paths: array<string> = []",
-    "doc": ""
-  },
-  "main_mod_dsb_line": {
-    "kind": "variable",
-    "signature": "let main_mod_dsb_line: array<int> = []",
-    "doc": "LSP 跨模块定位：每模块磁盘文件中的 dsb 行号（1-based；0=无 dsb 行）。\nimport 模块拼接进 combined 时 keep_dsb=0 会去掉该行，导致 combined 行号比磁盘少 1；\nmain_mod_loc_of_line 换算时按此补偿（主文件 keep_dsb=1 保留 dsb，记 0 不补偿）。"
-  },
-  "main_g_valid": {
-    "kind": "variable",
-    "signature": "let main_g_valid: array<int> = []",
-    "doc": "缓存命中标志（与 tc_mod_ns 平行，1=本次编译该模块函数体/hir/mir 可跳过）"
-  },
-  "main_mod_sigs": {
-    "kind": "variable",
-    "signature": "let main_mod_sigs: array<string> = []",
-    "doc": "依赖指纹：每模块签名 hash（与 tc_mod_ns 平行）+ 全程序世界签名指纹（本次编译现算）"
-  },
-  "main_wsig": {
-    "kind": "variable",
-    "signature": "let main_wsig: string = \"\"",
-    "doc": ""
-  },
-  "tc_mod_imp_ns": {
-    "kind": "variable",
-    "signature": "let tc_mod_imp_ns: array<string> = []",
-    "doc": "严格态（Phase 15）：每模块的 import 列表（与 tc_mod_imp_ns 平行），值已是命名空间（. 分隔）"
-  },
-  "tc_mod_imp_list": {
-    "kind": "variable",
-    "signature": "let tc_mod_imp_list: array<array<string>> = []",
-    "doc": ""
-  },
-  "main_cur_ns": {
-    "kind": "variable",
-    "signature": "let main_cur_ns: string = \"\"",
-    "doc": ""
-  },
-  "main_mem_main_src": {
-    "kind": "variable",
-    "signature": "let main_mem_main_src: string = \"\"",
-    "doc": "LSP 内存主模块注入：api_load_combined（compile_api）在编译前设置；\nmain_collect_module 读取后用内存缓冲区覆盖磁盘主文件内容（实现“用编辑器缓冲区编译”）。"
-  },
-  "main_mem_main_key": {
-    "kind": "variable",
-    "signature": "let main_mem_main_key: string = \"\"",
-    "doc": ""
-  },
-  "main_bslash": {
-    "kind": "function",
-    "signature": "kimo main_bslash(path: string) -> string",
-    "doc": "统一分隔符为 \\"
-  },
-  "main_path_join": {
-    "kind": "function",
-    "signature": "kimo main_path_join(root: string, rel: string) -> string",
-    "doc": "路径拼接：任一侧为空时**不能**产生分隔符。\nproject_root 为空是常态——主文件以裸文件名给出（`shadow main.shadow`，CWD 即工程根）时\n主目录推导结果就是 \"\"；直接 root + \"\\\\\" + key 会拼成 \"\\main.shadow\"（盘符根绝对路径），\n模块一律读不到。同理 dir_key 为空时会拼出尾随分隔符。"
-  },
-  "main_in_path_stack": {
-    "kind": "function",
-    "signature": "kimo main_in_path_stack(key: string) -> int",
-    "doc": "key 是否在当前 DFS 路径上（循环检测）"
-  },
-  "i": {
-    "kind": "variable",
-    "signature": "let i = 0",
-    "doc": "函数定义命中（fmeta）"
-  },
-  "main_in_compiled": {
-    "kind": "function",
-    "signature": "kimo main_in_compiled(key: string) -> int",
-    "doc": "key 是否已编译（去重）"
-  },
-  "main_path_pop": {
-    "kind": "function",
-    "signature": "kimo main_path_pop() -> void",
-    "doc": "从 path_stack 弹出栈顶（0.3 无数组 pop，重建）"
-  },
-  "n": {
-    "kind": "variable",
-    "signature": "let n = len(t)",
-    "doc": "§3.8 通配符导入：import a.b.* 等价于 import a.b，\n由「目录=包」逻辑（main_collect_dir）展开目录下全部 .shadow。\n注意模块加载走的是本文本扫描，不经过 parser 的 imports 数组，故必须在此剥离。"
-  },
-  "nw": {
-    "kind": "variable",
-    "signature": "let nw: array<int> = []",
-    "doc": "弹出"
-  },
-  "main_key_to_ns": {
-    "kind": "function",
-    "signature": "kimo main_key_to_ns(key: string) -> string",
-    "doc": "文件路径 key → 命名空间（core\\ast.shadow → core.ast；main.shadow → main）"
-  },
-  "s": {
-    "kind": "variable",
-    "signature": "let s = key",
-    "doc": ""
-  },
-  "ext": {
-    "kind": "variable",
-    "signature": "let ext = substr2(s, n - 7, n)",
-    "doc": ""
-  },
-  "main_record_mod": {
-    "kind": "function",
-    "signature": "kimo main_record_mod(ns: string) -> void",
-    "doc": "记录当前模块在 combined 源中的起始行（1-based），供命名空间树归因。\n在即将追加某模块内容之前调用（main_parts 的当前长度 + 1 即首行行号）。"
-  },
-  "tc_mod_imp_record": {
-    "kind": "function",
-    "signature": "kimo tc_mod_imp_record(owner: string, target: string) -> void",
-    "doc": "记录模块 owner 对 target 的 import（target 已是命名空间 . 分隔）"
-  },
-  "lst": {
-    "kind": "variable",
-    "signature": "let lst = tc_mod_imp_list[i] as array<string>",
-    "doc": ""
-  },
-  "j": {
-    "kind": "variable",
-    "signature": "let j = 0",
-    "doc": "去重"
-  },
-  "dup": {
-    "kind": "variable",
-    "signature": "let dup = 0",
-    "doc": ""
-  },
-  "main_parse_sbg": {
-    "kind": "function",
-    "signature": "kimo main_parse_sbg(sbg_src: string) -> void",
-    "doc": "解析 shadow.sbg（TOML 微子集）：[package] name/version/abi_version + [deps] name=\"path\"\n结果写入全局 main_sbg_*；sbg_src 为空则重置为无清单状态。"
-  },
-  "lines": {
-    "kind": "variable",
-    "signature": "let lines = str_split(src, \"\\n\")",
-    "doc": "本文件内容（keep_dsb=0 去 dsb 行）"
-  },
-  "section": {
-    "kind": "variable",
-    "signature": "let section = \"\"",
-    "doc": ""
-  },
-  "t": {
-    "kind": "variable",
-    "signature": "let t = mk_type(TYPE_ARRAY)",
-    "doc": "array<string>：元素类型必须细化，否则 parts[0] 被 codegen 当 int 数组\n（shadow_array_get_int + inttoptr → 64 位指针截断崩溃）"
-  },
-  "close": {
-    "kind": "variable",
-    "signature": "let close: int = -1",
-    "doc": "找 }"
-  },
-  "eq": {
-    "kind": "variable",
-    "signature": "let eq = str_index_of(t, \"=\")",
-    "doc": ""
-  },
-  "key": {
-    "kind": "variable",
-    "signature": "let key = str_trim(substr2(t, 0, eq as int))",
-    "doc": ""
-  },
-  "val": {
-    "kind": "variable",
-    "signature": "let val = str_trim(substr2(t, eq + 1, len(t)))",
-    "doc": ""
-  },
-  "dep_name": {
-    "kind": "variable",
-    "signature": "let dep_name = substr2(section, 5, len(section))",
-    "doc": "[deps.<name>] 表：path / version（semver 约束）"
-  },
-  "di": {
-    "kind": "variable",
-    "signature": "let di = 0",
-    "doc": ""
-  },
-  "didx": {
-    "kind": "variable",
-    "signature": "let didx = -1",
-    "doc": ""
-  },
-  "main_load_sbg": {
-    "kind": "function",
-    "signature": "kimo main_load_sbg(project_root: string) -> void",
-    "doc": "从主文件目录读 shadow.sbg 并解析（无则重置）"
-  },
-  "main_dep_path_of": {
-    "kind": "function",
-    "signature": "kimo main_dep_path_of(module: string) -> string",
-    "doc": "dep 路径查表：import 首段 → 命中依赖则返回 dep 路径（相对主目录），否则 \"\""
-  },
-  "main_dep_version_of": {
-    "kind": "function",
-    "signature": "kimo main_dep_version_of(module: string) -> string",
-    "doc": "dep 版本约束查表（\"\"=任意）"
-  },
-  "main_sbg_version_of": {
-    "kind": "function",
-    "signature": "kimo main_sbg_version_of(sbg_src: string) -> string",
-    "doc": "读 shadow.sbg 的 [package] version（SPK 缓存解包后调用）"
-  },
-  "ver": {
-    "kind": "variable",
-    "signature": "let ver = \"\"",
-    "doc": ""
-  },
-  "main_str_in": {
-    "kind": "function",
-    "signature": "kimo main_str_in(arr: array<string>, s: string) -> int",
-    "doc": "字符串是否已在数组中（native 收集去重用）"
-  },
-  "main_collect_native_from_sbg": {
-    "kind": "function",
-    "signature": "kimo main_collect_native_from_sbg(sbg_src: string, base_dir: string) -> void",
-    "doc": "P0-2：从 shadow.sbg 源码收集 [native] 节：\n  [native]\n  sources   = [\"native/calc_bind.cpp\"]   # 相对包根，编译为 .o 进链接\n  links     = [\"mylib\"]                  # -l 库名\n  link_dirs = [\"lib\"]                    # 相对包根，-L 搜索路径\n幂等去重：main_spk_ensure 会被多条路径重复调用（依赖清单加载一次、import 解析再一次），\n若无条件追加，同一个 .cpp 会被编成 _native_0.o 与 _native_1.o 一起进链接器 →\nlld-link \"duplicate symbol\"。按完整路径/库名去重。"
-  },
-  "items": {
-    "kind": "variable",
-    "signature": "let items = str_split(val, \",\")",
-    "doc": ""
-  },
-  "k": {
-    "kind": "variable",
-    "signature": "let k = 0",
-    "doc": "recv 必须是完整 token：跳过空白后紧跟 '=' 或 ':'"
-  },
-  "it": {
-    "kind": "variable",
-    "signature": "let it = str_trim(items[k] as string)",
-    "doc": ""
-  },
-  "full": {
-    "kind": "variable",
-    "signature": "let full = main_path_join(project_root, key)",
-    "doc": "§3.8 记录本文件所属命名空间及其起始行。\n模块名一律用路径派生名（key_to_ns：nsdemo/geom.shadow → nsdemo.geom；严格态 Java\n路径模型 pa/lib.shadow 与 pb/lib.shadow 各自独立命名空间）。\n兼容态另记录 dsb 名 → 路径名映射（0.3 用例 import 名可带下划线前缀 _dotqual_mod，\n访问用 dsb 名 dotqual_mod.X；tc_ns_slot 按别名替换前缀）。"
-  },
-  "fd": {
-    "kind": "variable",
-    "signature": "let fd = tc_func_lookup(ctx, name)",
-    "doc": "函数引用 → 改写为 EXPR_CLOSURE"
-  },
-  "main_ver_match": {
-    "kind": "function",
-    "signature": "kimo main_ver_match(constraint: string, version: string) -> int",
-    "doc": "版本约束是否满足（\"\"/* 任意；否则与 version 精确相等；^/>= 等 semver 约束\n随 Phase 12 完整 semver 集成，先支持精确与通配）"
-  },
-  "c": {
-    "kind": "variable",
-    "signature": "let c = str_trim(constraint)",
-    "doc": ""
-  },
-  "main_spk_ensure": {
-    "kind": "function",
-    "signature": "kimo main_spk_ensure(project_root: string, module: string, dep_path: string, ver_constraint: string) -> string",
-    "doc": "SPK 依赖解包到全局版本化缓存（对标 GOMODCACHE）：\n  $SHADOW_HOME/pkg/mod/<module>@<version>/\n幂等：最终缓存目录存在（含 shadow.sbg）→ 复用；否则解包 + 校验 + 落位。\n返回缓存目录绝对路径；失败返回 \"\"。"
-  },
-  "home": {
-    "kind": "variable",
-    "signature": "let home = env_get(\"SHADOW_HOME\")",
-    "doc": ""
-  },
-  "cache_root": {
-    "kind": "variable",
-    "signature": "let cache_root = home + \"\\\\pkg\\\\mod\"",
-    "doc": ""
-  },
-  "spk_full": {
-    "kind": "variable",
-    "signature": "let spk_full = main_path_join(project_root, main_bslash(dep_path))",
-    "doc": "dep_path 相对 project_root；转绝对"
-  },
-  "tmp_dir": {
-    "kind": "variable",
-    "signature": "let tmp_dir = cache_root + \"\\\\\" + module + \"@_tmp\"",
-    "doc": "临时解包目录"
-  },
-  "sbg_src": {
-    "kind": "variable",
-    "signature": "let sbg_src = main_read_or_empty(tmp_dir + \"\\\\shadow.sbg\")",
-    "doc": "读 version"
-  },
-  "version": {
-    "kind": "variable",
-    "signature": "let version = main_sbg_version_of(sbg_src)",
-    "doc": ""
-  },
-  "final_dir": {
-    "kind": "variable",
-    "signature": "let final_dir = cache_root + \"\\\\\" + module + \"@\" + version",
-    "doc": ""
-  },
-  "stamp": {
-    "kind": "variable",
-    "signature": "let stamp = final_dir + \"\\\\.spk_hash\"",
-    "doc": "内容戳：仅靠「目录已存在」判定会导致**同版本号重打包永不刷新**\n（发布方改了代码但没升 version → 消费方永远编译旧源码）。\n用 spk 文件内容 hash 做戳，不一致则重新解包覆盖。"
-  },
-  "h": {
-    "kind": "variable",
-    "signature": "let h = content_hash(spk_full)",
-    "doc": ""
-  },
-  "ok": {
-    "kind": "variable",
-    "signature": "let ok = zip_unpack(spk_full, final_dir)",
-    "doc": "落位：解包到 final（幂等覆盖），并写入内容戳"
-  },
-  "main_lock_write": {
-    "kind": "function",
-    "signature": "kimo main_lock_write(project_root: string) -> void",
-    "doc": "shadow.lock：记录解析出的依赖 (module@version=path)"
-  },
-  "p": {
-    "kind": "variable",
-    "signature": "let p = main_sbg_deps_paths[i] as string",
-    "doc": ""
-  },
-  "content": {
-    "kind": "variable",
-    "signature": "let content = str_join(lines, \"\\n\")",
-    "doc": ""
-  },
-  "main_collect_dir": {
-    "kind": "function",
-    "signature": "kimo main_collect_dir(dir_key: string, project_root: string) -> int",
-    "doc": "目录=包：dir_key（相对主目录）下全部 .shadow 追加到 main_resolved（插入排序，确定性）"
-  },
-  "entries": {
-    "kind": "variable",
-    "signature": "let entries = file_list_dir(full)",
-    "doc": ""
-  },
-  "names": {
-    "kind": "variable",
-    "signature": "let names = str_split(entries, \";\")",
-    "doc": ""
-  },
-  "nm": {
-    "kind": "variable",
-    "signature": "let nm = \"-\"",
-    "doc": "防御：parser 省略的字段在宿主下是 null 而非空值，直接拼接会 AV\n空字段统一写 \"-\" 占位，保证 str_split 段数恒为 10"
-  },
-  "nl": {
-    "kind": "variable",
-    "signature": "let nl = len(nm)",
-    "doc": ""
-  },
-  "mkey": {
-    "kind": "variable",
-    "signature": "let mkey = nm",
-    "doc": "dir_key 为空表示 project_root 自身就是包目录（SPK 解包根）：\n不能拼成 \"\\\\nm\"，否则 full 出现双反斜杠、命名空间带前导点"
-  },
-  "k2": {
-    "kind": "variable",
-    "signature": "let k2 = j",
-    "doc": ""
-  },
-  "a": {
-    "kind": "variable",
-    "signature": "let a = main_resolved[k2 - 1] as string",
-    "doc": ""
-  },
-  "b": {
-    "kind": "variable",
-    "signature": "let b = main_resolved[k2] as string",
-    "doc": ""
-  },
-  "ra": {
-    "kind": "variable",
-    "signature": "let ra = main_resolved_roots[k2 - 1] as string",
-    "doc": ""
-  },
-  "rb": {
-    "kind": "variable",
-    "signature": "let rb = main_resolved_roots[k2] as string",
-    "doc": ""
-  },
-  "main_rest_to_rel": {
-    "kind": "function",
-    "signature": "kimo main_rest_to_rel(rest: string) -> string",
-    "doc": "§3.8.3 Java 路径模型：import a.b.c 的 b.c 是**嵌套目录**（点号=目录分隔符），\n必须按 \".\" 拆成 b\\c，而非当单个文件名 b.c.shadow。故 rest 先经 main_rest_to_rel 转换。\n  文件级：base\\<rel>.shadow；目录=包：base\\<rel>\\ 下全部 .shadow\n  key_prefix = base 相对主目录的 key 前缀（\"\"=主目录本身）\n命中追加到 main_resolved；返回命中数。"
-  },
-  "parts": {
-    "kind": "variable",
-    "signature": "let parts = str_split(mir_cache_mod_hash(mod), \"|\")",
-    "doc": "hash 字段编码为三段： \"<own>|<sig>|<wsig>\"（不改序列化格式与版本号）"
-  },
-  "out": {
-    "kind": "variable",
-    "signature": "let out: any = rt_malloc(total + 1)",
-    "doc": "生成"
-  },
-  "main_resolve_in_base": {
-    "kind": "function",
-    "signature": "kimo main_resolve_in_base(base: string, key_prefix: string, rest: string, project_root: string) -> int",
-    "doc": ""
-  },
-  "hit": {
-    "kind": "variable",
-    "signature": "let hit = lx_chas[b] as int",
-    "doc": "注意：宿主不支持 `expr as T == v` 连写（与 `(expr as T).field` 同源限制），须经中间变量"
-  },
-  "rel": {
-    "kind": "variable",
-    "signature": "let rel = main_rest_to_rel(rest)",
-    "doc": ""
-  },
-  "fkey": {
-    "kind": "variable",
-    "signature": "let fkey = \"\"",
-    "doc": ""
-  },
-  "dkey": {
-    "kind": "variable",
-    "signature": "let dkey = \"\"",
-    "doc": ""
-  },
-  "main_resolve_import": {
-    "kind": "function",
-    "signature": "kimo main_resolve_import(import_path: string, project_root: string) -> int",
-    "doc": "§3.8.3 完整解析：import_path（点分）→ 填充 main_resolved（相对主目录的 key）"
-  },
-  "module": {
-    "kind": "variable",
-    "signature": "let module = parts[0] as string",
-    "doc": ""
-  },
-  "rest": {
-    "kind": "variable",
-    "signature": "let rest = \"\"",
-    "doc": ""
-  },
-  "base": {
-    "kind": "variable",
-    "signature": "let base = main_path_join(project_root, module)",
-    "doc": "① 主模块自身：首段匹配主目录下的一级目录/文件"
-  },
-  "mfile": {
-    "kind": "variable",
-    "signature": "let mfile = main_path_join(project_root, module + \".shadow\")",
-    "doc": "单段 import a：先试 a.shadow 文件，再试 a/ 目录（目录=包）"
-  },
-  "dep": {
-    "kind": "variable",
-    "signature": "let dep = main_dep_path_of(module)",
-    "doc": ""
-  },
-  "is_spk": {
-    "kind": "variable",
-    "signature": "let is_spk = 0",
-    "doc": ""
-  },
-  "dln": {
-    "kind": "variable",
-    "signature": "let dln = len(dep)",
-    "doc": ""
-  },
-  "dext": {
-    "kind": "variable",
-    "signature": "let dext = substr2(dep, dln - 4, dln)",
-    "doc": ""
-  },
-  "ver_constraint": {
-    "kind": "variable",
-    "signature": "let ver_constraint = main_dep_version_of(module)",
-    "doc": "SPK 依赖（§3.8.4）：解包到全局版本化缓存，从缓存目录解析"
-  },
-  "cache_dir": {
-    "kind": "variable",
-    "signature": "let cache_dir = main_spk_ensure(project_root, module, dep, ver_constraint)",
-    "doc": ""
-  },
-  "pre_n": {
-    "kind": "variable",
-    "signature": "let pre_n = len(main_resolved)",
-    "doc": "0.5 严格态：文件读取用相对 cache_dir 的 key，命名空间覆盖为 import 路径"
-  },
-  "dep_key": {
-    "kind": "variable",
-    "signature": "let dep_key = main_bslash(dep)",
-    "doc": ""
-  },
-  "base2": {
-    "kind": "variable",
-    "signature": "let base2 = main_path_join(project_root, dep_key)",
-    "doc": ""
-  },
-  "sbase": {
-    "kind": "variable",
-    "signature": "let sbase = main_path_join(main_std_root, module)",
-    "doc": ""
-  },
-  "e1": {
-    "kind": "variable",
-    "signature": "let e1 = \"no required module provides package \\\"\"",
-    "doc": ""
-  },
-  "e2": {
-    "kind": "variable",
-    "signature": "let e2 = e1 + import_path",
-    "doc": ""
-  },
-  "e3": {
-    "kind": "variable",
-    "signature": "let e3 = e2 + \"\\\" (module \\\"\"",
-    "doc": ""
-  },
-  "e4": {
-    "kind": "variable",
-    "signature": "let e4 = e3 + module",
-    "doc": ""
-  },
-  "main_import_target": {
-    "kind": "function",
-    "signature": "kimo main_import_target(line: string) -> string",
-    "doc": "解析一行（已 trim）是否为 import 语句；是则返回模块路径（如 \"core.const\"），否则 \"\""
-  },
-  "head": {
-    "kind": "variable",
-    "signature": "let head = substr2(line, 0, 7)",
-    "doc": ""
-  },
-  "semi": {
-    "kind": "variable",
-    "signature": "let semi = str_index_of(line, \";\")",
-    "doc": "分号可选（与 parser 一致：`if (ps_at(TOK_SEMICOLON)==1) ps_adv();`）。\n0.3 起 `import foo` 与 `import foo;` 均合法；此处若强制要求 ';'，\n无分号的 import 会被静默忽略 → 模块不加载 → 报一堆 undefined function/unknown struct。"
-  },
-  "endp": {
-    "kind": "variable",
-    "signature": "let endp = len(line)",
-    "doc": ""
-  },
-  "ci": {
-    "kind": "variable",
-    "signature": "let ci = str_index_of(t, \"//\")",
-    "doc": "行尾注释剥离：`import foo   // 说明`"
-  },
-  "main_is_dsb_line": {
-    "kind": "function",
-    "signature": "kimo main_is_dsb_line(line: string) -> int",
-    "doc": "去 dsb 行：整行 trim 后以 \"dsb \" 开头"
-  },
-  "d4": {
-    "kind": "variable",
-    "signature": "let d4 = substr2(t, 0, 4)",
-    "doc": ""
-  },
-  "main_basename_of": {
-    "kind": "function",
-    "signature": "kimo main_basename_of(key: string) -> string",
-    "doc": "取文件 basename（不含目录与 .shadow 扩展名）：a\\b\\c.shadow -> c"
-  },
-  "last": {
-    "kind": "variable",
-    "signature": "let last = -1",
-    "doc": ""
-  },
-  "main_dsb_of": {
-    "kind": "function",
-    "signature": "kimo main_dsb_of(src: string) -> string",
-    "doc": "提取源码首个 dsb 声明名：dsb xxx; -> xxx（无则返回 \"\"）"
-  },
-  "main_collect_module": {
-    "kind": "function",
-    "signature": "kimo main_collect_module(project_root: string, key: string, keep_dsb: int, ns_override: string) -> int",
-    "doc": "模块化收集：key 为相对 project_root 的文件路径。\n顺序：先拼接本文件内容（keep_dsb=1 保留 dsb，仅主文件），再 DFS 递归 import\n（依赖内容跟在调用者之后；0.3 声明收集无顺序问题，TC Pass1 先收集再检查）。\n循环检测：path_stack 命中 → 报 circular；compiled 命中 → 跳过（菱形依赖合法）。"
-  },
-  "src": {
-    "kind": "variable",
-    "signature": "let src = main_load_combined(f, args[0] as string)",
-    "doc": "查询模式也走 main_load_combined：import 递归加载 + dsb 检查 + strict 生效，\n修复「跨模块符号在 --check/--diag-json/--at/--type-at 下全报 undefined」问题。\n主文件在 combined 最前（行号不偏移），import 模块随后，runtime 最后。"
-  },
-  "my_ns": {
-    "kind": "variable",
-    "signature": "let my_ns = main_key_to_ns(key)",
-    "doc": ""
-  },
-  "d": {
-    "kind": "variable",
-    "signature": "let d = main_dsb_of(src)",
-    "doc": "§3.9 Java 规则：dsb 必须 == 文件 basename（不含 .shadow）。\n对应 Java「class 名 == 文件名」，包（命名空间）由目录路径自动派生。"
-  },
-  "bnm": {
-    "kind": "variable",
-    "signature": "let bnm = main_basename_of(key)",
-    "doc": ""
-  },
-  "dsb_ln": {
-    "kind": "variable",
-    "signature": "let dsb_ln = 0",
-    "doc": "LSP 跨模块定位：记录本模块磁盘文件中的 dsb 行号（keep_dsb=0 时拼接会去掉该行，\ncombined 行号比磁盘少 1；主文件 keep_dsb=1 保留 dsb，记 0 不补偿）。"
-  },
-  "dlines": {
-    "kind": "variable",
-    "signature": "let dlines = str_split(src, \"\\n\")",
-    "doc": ""
-  },
-  "pi": {
-    "kind": "variable",
-    "signature": "let pi = 0",
-    "doc": "参数类型匹配（Self → type_name）"
-  },
-  "l2": {
-    "kind": "variable",
-    "signature": "let l2 = lines[pi] as string",
-    "doc": ""
-  },
-  "li": {
-    "kind": "variable",
-    "signature": "let li = 0",
-    "doc": "递归 import（DFS 后序）"
-  },
-  "imp": {
-    "kind": "variable",
-    "signature": "let imp = main_import_target(t)",
-    "doc": ""
-  },
-  "ri": {
-    "kind": "variable",
-    "signature": "let ri = 1",
-    "doc": "--refs：第二行输出主模块各顶层函数的引用计数（\"name|count;...\"），\n供 LSP codeLens 异步刷新（子进程后台跑完整检查，不阻塞编辑器）。"
-  },
-  "rk": {
-    "kind": "variable",
-    "signature": "let rk = main_resolved[ri] as string",
-    "doc": ""
-  },
-  "rr": {
-    "kind": "variable",
-    "signature": "let rr = main_resolved_roots[ri] as string",
-    "doc": ""
-  },
-  "rns": {
-    "kind": "variable",
-    "signature": "let rns = \"\"",
-    "doc": ""
-  },
-  "main_exe_dir": {
-    "kind": "function",
-    "signature": "kimo main_exe_dir(arg0: string) -> string",
-    "doc": "取 argv[0] 所在目录（无分隔符返回 \"\"）"
-  },
-  "main_set_mem_main": {
-    "kind": "function",
-    "signature": "pub kimo main_set_mem_main(src: string, key: string) -> void",
-    "doc": "加载主文件 + runtime + 全部 import，返回 combined source\nmain_path：主文件路径（可含目录）；arg0：argv[0]（编译器自身路径）\nLSP 内存主模块注入接口（compile_api.api_load_combined 调用）"
-  },
-  "main_main_key": {
-    "kind": "function",
-    "signature": "pub kimo main_main_key(main_path: string) -> string",
-    "doc": "计算主文件在模块图中的 key（与 main_collect_module 顶层 key 一致），\n供 api_load_combined 注入内存主模块。注意与 main_load_combined 的 key 推导保持同步。"
-  },
-  "main_import_err_str": {
-    "kind": "function",
-    "signature": "pub kimo main_import_err_str() -> string { return main_import_err; }",
-    "doc": "LSP/API 取模块加载错误串（import 解析失败时诊断用）"
-  },
-  "main_load_combined": {
-    "kind": "function",
-    "signature": "pub kimo main_load_combined(main_path: string, arg0: string) -> string",
-    "doc": ""
-  },
-  "dir": {
-    "kind": "variable",
-    "signature": "let dir = \"\"",
-    "doc": "主文件目录 = 主模块根（project_root）"
-  },
-  "file_rel": {
-    "kind": "variable",
-    "signature": "let file_rel = \"\"",
-    "doc": ""
-  },
-  "sxd": {
-    "kind": "variable",
-    "signature": "let sxd = main_exe_dir(arg0)",
-    "doc": ""
-  },
-  "c1": {
-    "kind": "variable",
-    "signature": "let c1 = substr2(h3, 0, 1)",
-    "doc": "3 位扩展为 6 位"
-  },
-  "c2": {
-    "kind": "variable",
-    "signature": "let c2 = -1",
-    "doc": "head 最后两个冒号 → L:C"
-  },
-  "sd": {
-    "kind": "variable",
-    "signature": "let sd = sxd",
-    "doc": ""
-  },
-  "stry": {
-    "kind": "variable",
-    "signature": "let stry = 0",
-    "doc": ""
-  },
-  "parent": {
-    "kind": "variable",
-    "signature": "let parent = main_exe_dir(sd)",
-    "doc": ""
-  },
-  "c3": {
-    "kind": "variable",
-    "signature": "let c3 = main_path_join(sd, \"src\")",
-    "doc": ""
-  },
-  "rt_path": {
-    "kind": "variable",
-    "signature": "let rt_path = \"src\\\\runtime\\\\runtime_lib.shadow\"",
-    "doc": "3. runtime_lib.shadow 定位：①exe 上级的 src/runtime（build\\shadow.exe → ../src/runtime）\n   ②主文件同目录 runtime/ ③CWD 相对 src/runtime"
-  },
-  "exe_dir": {
-    "kind": "variable",
-    "signature": "let exe_dir = main_exe_dir(arg0)",
-    "doc": ""
-  },
-  "cand": {
-    "kind": "variable",
-    "signature": "let cand = exe_dir + \"\\\\..\\\\src\\\\runtime\\\\runtime_lib.shadow\"",
-    "doc": ""
-  },
-  "cand2": {
-    "kind": "variable",
-    "signature": "let cand2 = main_path_join(dir, \"runtime\\\\runtime_lib.shadow\")",
-    "doc": ""
-  },
-  "rt_src": {
-    "kind": "variable",
-    "signature": "let rt_src = main_read_or_empty(rt_path)",
-    "doc": ""
-  },
-  "rt_dsb": {
-    "kind": "variable",
-    "signature": "let rt_dsb = 0",
-    "doc": "LSP 跨模块定位：runtime 拼接同样去 dsb 行，记录其行号用于坐标补偿"
-  },
-  "rt_dl": {
-    "kind": "variable",
-    "signature": "let rt_dl = str_split(rt_src, \"\\n\")",
-    "doc": ""
-  },
-  "rdi": {
-    "kind": "variable",
-    "signature": "let rdi = 0",
-    "doc": ""
-  },
-  "rt_lines": {
-    "kind": "variable",
-    "signature": "let rt_lines = str_split(rt_src, \"\\n\")",
-    "doc": ""
-  },
-  "l3": {
-    "kind": "variable",
-    "signature": "let l3 = rt_lines[ri] as string",
-    "doc": ""
-  },
-  "main_hash_src": {
-    "kind": "function",
-    "signature": "kimo main_hash_src(s: string) -> string",
-    "doc": "djb2 64 位 hash（与 0.3 sig_hash_source 同款），返回十进制字符串（与 .lu 存储一致）\n⚠️ 必须用 rt_get_byte 取字节：不同版本编译器的字符串语义可能不同，\n   否则缓存键会互相读不到（用 rt_get_byte 保证语义一致）。\n   rt_get_byte 是 C 层函数（固定宿主 runtime_for_selfhost.o），两代编译器语义一致。"
-  },
-  "code": {
-    "kind": "variable",
-    "signature": "let code = rt_get_byte(s, i)",
-    "doc": ""
-  },
-  "main_prog_has_generic": {
-    "kind": "function",
-    "signature": "kimo main_prog_has_generic(prog: Program) -> int",
-    "doc": "泛型检测：源码中是否存在泛型声明（<T> / <T, U> / <K: 约束 / <A B 等）。\n用「<」后紧跟大写字母（A-Z）判定：任何泛型参数名首字符必然大写（语言约定）。\n⚠️ 宁可误伤（注释/字符串里的 \"<X\" 触发 → 放弃缓存 → 只损失性能），不可漏判：\n   泛型模块命中 .lu 缓存 → TC bodies 跳过 → 单态化（mono worklist）不执行 →\n   特化函数（first__T_int_string）不生成 → 调用点 declare-only → link undefined。\n   旧实现只匹配 \"<T:\" \"<T>\" \"<T \"，漏掉 \"<T,\" \"<K,\" \"<A,\" 等（cg_generic_fn_multi 回归）。\n§3.7 债务④：泛型 × 增量缓存的判定，从「按模块文本扫描」升级为「按 AST 全程序判定」。\n\n旧实现 main_has_generic(src) 扫本模块源码里 `<` 后跟 A-Z，两头都不准：\n  · 漏（致命）：**实例化点**在使用方模块，而 `Box<int>` / `array<string>` / `id(5)`\n    （小写类型实参或全靠推断）都扫不出 `<A-Z` → 使用方模块被判定\"无泛型\"→ 命中缓存\n    → 函数体检查跳过 → tc_mono_instantiate 不执行 → 特化函数不生成，\n    而缓存 MIR 里的调用点仍指向 `id__T_int` → **link undefined**。\n  · 溢（无害）：`a < B` 这类比较被误判，只损失一次缓存。\n\n新判定：只要**整个程序**存在任何泛型定义（func / struct / enum / trait / impl 方法\n带 type_params），就对所有模块弃用缓存；一个泛型定义都没有 → 任何模块都不可能触发\n单态化 → 缓存安全。判据落在 AST 上，与源码写法（大小写、空格、注释）完全无关。\n编译器自身源码无泛型定义 → 自举场景仍全量命中，缓存收益不受影响。"
-  },
-  "ed": {
-    "kind": "variable",
-    "signature": "let ed = tc_enum_lookup(ctx, name)",
-    "doc": "enum 透传 param_types"
-  },
-  "td": {
-    "kind": "variable",
-    "signature": "let td = lsp_json_get(params, \"textDocument\")",
-    "doc": "文本位置参数提取"
-  },
-  "mi": {
-    "kind": "variable",
-    "signature": "let mi = -1",
-    "doc": "找 \": \" 最后一次出现（message 分隔）；message 为空时退化为 \":\""
-  },
-  "tm": {
-    "kind": "variable",
-    "signature": "let tm = td.methods[mi] as FuncDef",
-    "doc": ""
-  },
-  "id": {
-    "kind": "variable",
-    "signature": "let id = prog.impls[i] as ImplDef",
-    "doc": ""
-  },
-  "mj": {
-    "kind": "variable",
-    "signature": "let mj = 0",
-    "doc": ""
-  },
-  "im": {
-    "kind": "variable",
-    "signature": "let im = id.methods[mj] as FuncDef",
-    "doc": ""
-  },
-  "main_cache_revoke": {
-    "kind": "function",
-    "signature": "kimo main_cache_revoke() -> void",
-    "doc": "撤销本轮全部缓存命中（AST 级判定发现泛型定义时调用）。\nmain_cache_setup 在 parse 之前运行（拿不到 AST），因此采用「先乐观命中、\n拿到 AST 后再撤销」的两段式；撤销必须同时清 main_g_valid 与 TC 的 valid_ns。"
-  },
-  "main_is_func_head": {
-    "kind": "function",
-    "signature": "kimo main_is_func_head(t: string) -> int",
-    "doc": "该行是否函数头（impl / trait 内的方法同样以 kimo 开头）"
-  },
-  "main_sig_of_src": {
-    "kind": "function",
-    "signature": "kimo main_sig_of_src(src: string) -> string",
-    "doc": "提取模块「声明签名」文本：保留顶层声明头、struct 字段、enum 变体、impl/trait 方法头，\n丢弃全部函数体。逐行扫描并维护大括号深度；字符串/字符字面量与 // 、/* */ 注释内的\n括号不计数（否则 `let s = \"{\";` 会让深度永久失步 → 后续签名被整段跳过 → 危险的漏检）。"
-  },
-  "depth": {
-    "kind": "variable",
-    "signature": "let depth = 0",
-    "doc": "找与 lp 配对的右括号"
-  },
-  "skip_depth": {
-    "kind": "variable",
-    "signature": "let skip_depth = -1;     // >=0：正在跳过函数体，值为该函数体的外层深度",
-    "doc": ""
-  },
-  "pending_func": {
-    "kind": "variable",
-    "signature": "let pending_func = 0;    // 多行函数签名续行中（`)` 与 `{` 不在函数头那一行）",
-    "doc": ""
-  },
-  "in_block": {
-    "kind": "variable",
-    "signature": "let in_block = 0;        // 跨行块注释 /* */",
-    "doc": ""
-  },
-  "raw": {
-    "kind": "variable",
-    "signature": "let raw = lines[li] as string",
-    "doc": ""
-  },
-  "has_code": {
-    "kind": "variable",
-    "signature": "let has_code = 0;    // 本行是否含有效代码（排除空行/纯注释行）",
-    "doc": ""
-  },
-  "in_str": {
-    "kind": "variable",
-    "signature": "let in_str = 0",
-    "doc": ""
-  },
-  "in_chr": {
-    "kind": "variable",
-    "signature": "let in_chr = 0",
-    "doc": ""
-  },
-  "d0": {
-    "kind": "variable",
-    "signature": "let d0 = depth",
-    "doc": ""
-  },
-  "tn": {
-    "kind": "variable",
-    "signature": "let tn = len(t)",
-    "doc": ""
-  },
-  "main_mod_idx_of_line": {
-    "kind": "function",
-    "signature": "kimo main_mod_idx_of_line(line: int) -> int",
-    "doc": "行 → 模块索引（全局版 tc_module_of_line；tc_mod_starts 已由 main_load_combined 填充）"
-  },
-  "best": {
-    "kind": "variable",
-    "signature": "let best = -1",
-    "doc": ""
-  },
-  "best_start": {
-    "kind": "variable",
-    "signature": "let best_start = -1",
-    "doc": ""
-  },
-  "st": {
-    "kind": "variable",
-    "signature": "let st = mk_named_type(TYPE_STRUCT, sd.name)",
-    "doc": "严格态：用注册名（mangled）作 inferred_type，保证与注解/字段类型比较一致"
-  },
-  "main_mod_loc_of_line": {
-    "kind": "function",
-    "signature": "pub kimo main_mod_loc_of_line(line: int) -> string",
-    "doc": "LSP 跨模块定位：combined 行号 → \"模块内行号|模块真实路径\"。\n主文件在 combined 最前（tc_mod_starts[0]=1，行号不偏移），import 模块随后、runtime 最后。\nimport 模块/runtime 拼接时去掉 dsb 行（keep_dsb=0）→ combined 行号比磁盘少 1；\n按 main_mod_dsb_line 补偿：combined 行号 ≥ dsb 行号时 +1（该行之后所有行都少 1）。\n返回 \"\" 表示越界（不应发生）；路径为 main_path_join 产物（可能混合 \\ 与 /，消费方自行归一）。"
-  },
-  "idx": {
-    "kind": "variable",
-    "signature": "let idx: int = 0",
-    "doc": "解析数字索引"
-  },
-  "inner": {
-    "kind": "variable",
-    "signature": "let inner = line - st + 1",
-    "doc": ""
-  },
-  "dl": {
-    "kind": "variable",
-    "signature": "let dl = t.line - 1 - prev_line",
-    "doc": "delta 编码：行增量 / 列增量（与上一个 token 相对）"
-  },
-  "main_mod_in_src": {
-    "kind": "function",
-    "signature": "kimo main_mod_in_src(idx: int) -> int",
-    "doc": "模块源文件是否启用 .lu 缓存。\n曾按路径白名单限定（src/ 与 pkg/mod/），但那个闸门对**正确性毫无贡献**：\n命中判定是「自身源码 hash 匹配 AND 世界签名 WSIG 匹配」，路径只用来生成缓存键。\n白名单反而让真实项目失效——平铺布局（main.shadow 与库并列、无 src/ 目录）永远命不中，\n裸文件名调用（project_root=\"\" → 路径 \"main.shadow\"）同样命不中。\n现改为：只要路径非空即可缓存。路径变化只会造成一次 miss，不会造成错误命中。\n用户代码与编译器自身源码同等对待（函数级缓存对用户代码同样生效——大项目编译加速）。\n正确性由 main_cache_sem（缓存语义版本）保证：TC/codegen 检查逻辑变化 → sem 变 →\n旧键（lu_cache/<sem>_<hash>.lu）整体失效 → 全量 TC（不漏报类型错误）。"
-  },
-  "main_lu_key": {
-    "kind": "function",
-    "signature": "kimo main_lu_key(path: string) -> string",
-    "doc": ".lu 缓存键：独立目录 build/lu_cache/（0.4 专用，与 s03 的源码旁 .lu(v8) 互不干扰）\n键 = <缓存语义版本>_<源文件路径 djb2>（路径变 → 新键 → 首次 miss 全量一次）\n⚠️ main_cache_sem 是正确性关键：任何改变 TC/codegen 语义的修改（新增检查、改类型推断、\n修 bug 改变接受/拒绝集合）都必须 bump 它，否则旧缓存命中会跳过函数体检查 → 漏报类型错误。\n当前值 = \"v10_s1\"。\n⚠️ 为什么从 v9_s6 跳到 v10_s1（必须跳，不是美观问题）：\n  磁盘上遗留的 v9_s6_*.lu 是 **0.4 兼容态**写的——那时私有符号不按模块 mangle，\n  MIR 里的函数名/调用名与 0.5 严格态（__mod_<ns>__<name>）完全不同族。\n  0.5 若沿用同一键，会把 0.4 的缓存当成自己的命中 → 符号名全线错配 → link undefined。\n  大版本位 v10 = \"0.5 严格态 mangle 世代\"，与 0.4 世代物理隔离。"
-  },
-  "main_cache_setup": {
-    "kind": "function",
-    "signature": "kimo main_cache_setup() -> any",
-    "doc": "编译开始：检查每模块 .lu 缓存有效性。\n返回 queues：array<any>，元素 = 命中模块的 MirFunc[]（按模块序，供消费）\n副作用：main_g_valid[i]=1（命中）、tc_set_valid_ns(命中 ns 列表)（TC bodies 跳过）"
-  },
-  "queues": {
-    "kind": "variable",
-    "signature": "let queues = main_cache_setup()",
-    "doc": "Phase 11：缓存 setup（命中模块的 MIR 队列 + valid 注入）"
-  },
-  "qi": {
-    "kind": "variable",
-    "signature": "let qi = 0",
-    "doc": ""
-  },
-  "mods": {
-    "kind": "variable",
-    "signature": "let mods: array<any> = []",
-    "doc": "---- Pass 1：算每模块自身 hash 与签名 hash，顺带把 .lu 载入备用 ----\n优化：源码未变的模块直接复用 .lu 里存的 sig（避免每次全量重扫签名）；\n      只有源码变了的模块才现算 —— 「改一行」场景下现算量 = 1 个文件。"
-  },
-  "ownh": {
-    "kind": "variable",
-    "signature": "let ownh: array<string> = []",
-    "doc": ""
-  },
-  "oh": {
-    "kind": "variable",
-    "signature": "let oh = main_hash_src(src)",
-    "doc": ""
-  },
-  "sig": {
-    "kind": "variable",
-    "signature": "let sig = \"\"",
-    "doc": "hash 字段三段编码：\"<自身源码 hash>|<自身签名 hash>|<世界签名指纹>\""
-  },
-  "mod": {
-    "kind": "variable",
-    "signature": "let mod = 0 as any",
-    "doc": ""
-  },
-  "acc": {
-    "kind": "variable",
-    "signature": "let acc: array<string> = []",
-    "doc": "---- 折叠世界签名指纹（含命名空间与顺序，模块增删/换位同样失效）----"
-  },
-  "ai": {
-    "kind": "variable",
-    "signature": "let ai = 0",
-    "doc": "递归检查其余实参（未绑定参数位置）"
-  },
-  "valid": {
-    "kind": "variable",
-    "signature": "let valid: array<string> = []",
-    "doc": "---- Pass 2：命中判定（自身源码未变 AND 世界签名未变）----"
-  },
-  "parts2": {
-    "kind": "variable",
-    "signature": "let parts2 = str_split(mir_cache_mod_hash(mod), \"|\")",
-    "doc": ""
-  },
-  "main_take_cached_mir": {
-    "kind": "function",
-    "signature": "kimo main_take_cached_mir(idx: int, queues: any, cpos: array<int>) -> MirFunc",
-    "doc": "从模块缓存队列取下一条 MirFunc（按上次存储顺序消费）"
-  },
-  "q": {
-    "kind": "variable",
-    "signature": "let q = k + 1",
-    "doc": "跳过 '='/':' 与空白，取到类型起点"
-  },
-  "pos": {
-    "kind": "variable",
-    "signature": "let pos = cpos[idx] as int",
-    "doc": ""
-  },
-  "mf": {
-    "kind": "variable",
-    "signature": "let mf = q[pos] as MirFunc",
-    "doc": ""
-  },
-  "main_lu_store": {
-    "kind": "function",
-    "signature": "kimo main_lu_store(new_mirs: any, new_globs: any) -> void",
-    "doc": "编译结束：对 src/ 下缓存未命中的模块写 .lu（下一次编译命中）"
-  },
-  "si": {
-    "kind": "variable",
-    "signature": "let si = 0",
-    "doc": "struct 字段"
-  },
-  "need": {
-    "kind": "variable",
-    "signature": "let need = 0",
-    "doc": ""
-  },
-  "ml": {
-    "kind": "variable",
-    "signature": "let ml = new_mirs[si] as array<MirFunc>",
-    "doc": ""
-  },
-  "gl": {
-    "kind": "variable",
-    "signature": "let gl = new_globs[si] as array<GlobalVar>",
-    "doc": ""
-  },
-  "hfield": {
-    "kind": "variable",
-    "signature": "let hfield = main_hash_src(src) + \"|\" + sig + \"|\" + main_wsig",
-    "doc": ""
-  },
-  "main_compile_source": {
-    "kind": "function",
-    "signature": "kimo main_compile_source(source: string, file: string) -> string",
-    "doc": "编译源文件为 LLVM IR 文本；成功返回 IR，失败返回 \"\"\n输入：完整源码（含 runtime 拼接后的 combined）、文件名"
-  },
-  "t0": {
-    "kind": "variable",
-    "signature": "let t0 = c_clock()",
-    "doc": "TIMING-DBG-TEMP"
-  },
-  "cpos": {
-    "kind": "variable",
-    "signature": "let cpos: array<int> = []",
-    "doc": ""
-  },
-  "toks": {
-    "kind": "variable",
-    "signature": "let toks = tokenize(source, file)",
-    "doc": ""
-  },
-  "t1": {
-    "kind": "variable",
-    "signature": "let t1 = c_clock()",
-    "doc": ""
-  },
-  "prog": {
-    "kind": "variable",
-    "signature": "let prog = parse(toks, file)",
-    "doc": ""
-  },
-  "t2": {
-    "kind": "variable",
-    "signature": "let t2 = c_clock()",
-    "doc": ""
-  },
-  "n_funcs_pre_tc": {
-    "kind": "variable",
-    "signature": "let n_funcs_pre_tc = len(prog.funcs)",
-    "doc": "TC 前函数数：TC 会追加泛型特化（add_num__T_long）与闭包提升（__closure_n）。\n这些追加函数没有 .lu 缓存 MIR，若按模块缓存命中走 use_cache 会取到队列里别的函数\n的 MIR → 定义丢失（IR 只有 declare 无 define → link undefined / add ptr 等）。"
-  },
-  "n_errs": {
-    "kind": "variable",
-    "signature": "let n_errs = tc_check_program(prog)",
-    "doc": "0.5：唯一类型检查入口（恒严格态，无兼容分支）"
-  },
-  "t3": {
-    "kind": "variable",
-    "signature": "let t3 = c_clock()",
-    "doc": ""
-  },
-  "cfi": {
-    "kind": "variable",
-    "signature": "let cfi = 0",
-    "doc": "闭包提升函数合并：__closure_<n> 由 TC 收集到 tc_g_closure_funcs（闭包字面量提升），\n但 codegen 只发射 prog.funcs——不合并则 link 报 undefined symbol: __closure_0。\n闭包 fd 已通过 tc_check_stmt 检查（body 合法），直接并入 prog.funcs 参与 lower+发射。"
-  },
-  "cfuncs": {
-    "kind": "variable",
-    "signature": "let cfuncs = tc_closure_funcs_get()",
-    "doc": ""
-  },
-  "cf": {
-    "kind": "variable",
-    "signature": "let cf = cfuncs[cfi] as FuncDef",
-    "doc": ""
-  },
-  "already": {
-    "kind": "variable",
-    "signature": "let already = 0",
-    "doc": ""
-  },
-  "af": {
-    "kind": "variable",
-    "signature": "let af = prog.funcs[ai] as FuncDef",
-    "doc": ""
-  },
-  "hfuncs": {
-    "kind": "variable",
-    "signature": "let hfuncs: array<HirFunc> = []",
-    "doc": "Phase 11：hir/mir 按模块跳过（缓存命中 → 从 .lu 加载 MIR；否则 lower + 收集供 .lu 存储）"
-  },
-  "mfuncs": {
-    "kind": "variable",
-    "signature": "let mfuncs: array<MirFunc> = []",
-    "doc": ""
-  },
-  "new_mirs": {
-    "kind": "variable",
-    "signature": "let new_mirs: array<any> = []",
-    "doc": ""
-  },
-  "new_globs": {
-    "kind": "variable",
-    "signature": "let new_globs: array<any> = []",
-    "doc": ""
-  },
-  "ni": {
-    "kind": "variable",
-    "signature": "let ni = 0",
-    "doc": "命名参数校验：arg_names[i] 必须存在于函数参数列表\n（0.3 语义；tc-fail_named_param_wrong_name：f(x:1, nonexistent:2) 应拒绝）"
-  },
-  "N0": {
-    "kind": "variable",
-    "signature": "let N0 = n_funcs_pre_tc;   // TC 前原始函数数（编译器源码无泛型 → TC 不追加特化；追加段总是重编）",
-    "doc": ""
-  },
-  "t4": {
-    "kind": "variable",
-    "signature": "let t4 = c_clock()",
-    "doc": ""
-  },
-  "fi": {
-    "kind": "variable",
-    "signature": "let fi = 0",
-    "doc": ""
-  },
-  "use_cache": {
-    "kind": "variable",
-    "signature": "let use_cache = 0",
-    "doc": ""
-  },
-  "hf": {
-    "kind": "variable",
-    "signature": "let hf = hir_lower_func(fd)",
-    "doc": ""
-  },
-  "cq": {
-    "kind": "variable",
-    "signature": "let cq = 0",
-    "doc": "闭包 MIR 补取：缓存命中时 TC bodies 跳过 → lambda 不提升 → __closure_<n> fd 不在\nprog.funcs → 循环不消费其 MIR，闭包定义留在队列尾部 → link undefined symbol: __closure_0。\n补取命中模块队列中所有未消费的 __closure_ 前缀 MirFunc 加入 mfuncs（cg_gen_program 发射）。"
-  },
-  "qq": {
-    "kind": "variable",
-    "signature": "let qq = queues[cq] as array<MirFunc>",
-    "doc": ""
-  },
-  "qpos": {
-    "kind": "variable",
-    "signature": "let qpos = cpos[cq] as int",
-    "doc": ""
-  },
-  "qf": {
-    "kind": "variable",
-    "signature": "let qf = qq[qpos] as MirFunc",
-    "doc": ""
-  },
-  "ggi": {
-    "kind": "variable",
-    "signature": "let ggi = 0",
-    "doc": "globals 按模块分（.lu 存储用）"
-  },
-  "gv": {
-    "kind": "variable",
-    "signature": "let gv = prog.globals[ggi] as GlobalVar",
-    "doc": ""
-  },
-  "gidx": {
-    "kind": "variable",
-    "signature": "let gidx = main_mod_idx_of_line(gv.loc.line)",
-    "doc": ""
-  },
-  "t5": {
-    "kind": "variable",
-    "signature": "let t5 = c_clock()",
-    "doc": ""
-  },
-  "ir": {
-    "kind": "variable",
-    "signature": "let ir = main_compile_source(src, main_file)",
-    "doc": "编译"
-  },
-  "t6": {
-    "kind": "variable",
-    "signature": "let t6 = c_clock()",
-    "doc": ""
-  },
-  "main_query_mode": {
-    "kind": "function",
-    "signature": "kimo main_query_mode(qflag: string, args: any, n_args: int, flag_idx: int) -> int",
-    "doc": "============ Phase 14：LSP / 查询类 CLI ============\nflag_idx 为 flag 在 args 中的位置；文件与位置参数紧随其后：\n  shadow <file> --check            → flag 在 args[2]，文件用 args[1]\n  shadow --check <file>            → flag 在 args[1]，文件用 args[2]\n  shadow --type-at <f> <l> <c>     → 位置参数 args[3]/args[4]\n  shadow <f> --type-at <f> <l> <c> → 位置参数 args[4]/args[5]"
-  },
-  "f": {
-    "kind": "variable",
-    "signature": "let f = \"\"",
-    "doc": "文件参数：优先 flag 之后；否则 flag 之前（run_tests 格式：<file> --check）。\n跳过 \"--\" 开头的 flag（查询模式可与 --strict 组合：<file> --strict --check）。"
-  },
-  "i_f": {
-    "kind": "variable",
-    "signature": "let i_f = flag_idx + 1",
-    "doc": ""
-  },
-  "a_f": {
-    "kind": "variable",
-    "signature": "let a_f = args[i_f] as string",
-    "doc": ""
-  },
-  "i_b": {
-    "kind": "variable",
-    "signature": "let i_b = flag_idx - 1",
-    "doc": ""
-  },
-  "a_b": {
-    "kind": "variable",
-    "signature": "let a_b = args[i_b] as string",
-    "doc": ""
-  },
-  "pos_line": {
-    "kind": "variable",
-    "signature": "let pos_line = 0",
-    "doc": "位置参数（--at / --type-at）：flag 后 2/3 个参数"
-  },
-  "pos_col": {
-    "kind": "variable",
-    "signature": "let pos_col = 0",
-    "doc": ""
-  },
-  "pl": {
-    "kind": "variable",
-    "signature": "let pl = args[flag_idx + 2] as string",
-    "doc": ""
-  },
-  "pc": {
-    "kind": "variable",
-    "signature": "let pc = args[flag_idx + 3] as string",
-    "doc": ""
-  },
-  "p1": {
-    "kind": "variable",
-    "signature": "let p1 = \"check: stage=\" + api_stage_name() + \" tokens=\" + int_to_str(api_token_count()) +",
-    "doc": ""
-  },
-  "p2": {
-    "kind": "variable",
-    "signature": "let p2 = \"check: errors=\" + int_to_str(api_err_count_total()) +",
-    "doc": ""
-  },
-  "want_refs": {
-    "kind": "variable",
-    "signature": "let want_refs = 0",
-    "doc": ""
-  },
-  "refs_out": {
-    "kind": "variable",
-    "signature": "let refs_out = \"\"",
-    "doc": ""
-  },
-  "fm": {
-    "kind": "variable",
-    "signature": "let fm = api_demangle(bf.name) + \"|\" + int_to_str(bf.loc.line) + \"|\" + int_to_str(bf.loc.col) + \"|\" +",
-    "doc": "符号名必须回显源码原名：兼容态私有函数在 TC 注册期被 mangle 成\n__mod_<mod>__<name>（符号隔离），若原样吐给 LSP/查询层，用户会看到\n`func: __mod_rng_basic__add` 这种内部名（rng_basic / rng_multiline 回归）。"
-  },
-  "ln": {
-    "kind": "variable",
-    "signature": "let ln = api_atoi(fm[1] as string)",
-    "doc": ""
-  },
-  "r": {
-    "kind": "variable",
-    "signature": "let r = ps_cur_range()",
-    "doc": "旁路记录出错 token 的完整区间（全部调用点都在「当前 token 即出错 token」时刻触发）"
-  },
-  "cnt": {
-    "kind": "variable",
-    "signature": "let cnt = 0",
-    "doc": ""
-  },
-  "segs": {
-    "kind": "variable",
-    "signature": "let segs = str_split(r, \";\")",
-    "doc": ""
-  },
-  "sj": {
-    "kind": "variable",
-    "signature": "let sj = 0",
-    "doc": ""
-  },
-  "main_link_exe": {
-    "kind": "function",
-    "signature": "kimo main_link_exe(ir_path: string, obj_path: string, exe_path: string, self_dir: string) -> int",
-    "doc": "从 .ll 生成 .o 并链接为 exe，返回 0 成功\nLLVM 工具链路径从环境变量 LLVM_HOME 读取（无内置默认路径）。"
-  },
-  "llvm_home": {
-    "kind": "variable",
-    "signature": "let llvm_home = env_get(\"LLVM_HOME\")",
-    "doc": ""
-  },
-  "llc": {
-    "kind": "variable",
-    "signature": "let llc = llvm_home + \"\\\\bin\\\\llc.exe\"",
-    "doc": ""
-  },
-  "clang": {
-    "kind": "variable",
-    "signature": "let clang = llvm_home + \"\\\\bin\\\\clang++.exe\"",
-    "doc": ""
-  },
-  "rt_dir": {
-    "kind": "variable",
-    "signature": "let rt_dir = self_dir + \"\\\\rt\\\\\"",
-    "doc": "产物链接 0.5 自研 rt/ 系统调用层（纯 C，仅系统库），不再依赖 C++ runtime。\n产物 .ll 已内嵌 Shadow runtime（main_load_combined 注入的 runtime_lib.shadow）。"
-  },
-  "rt_objs": {
-    "kind": "variable",
-    "signature": "let rt_objs = \"\\\"\" + rt_dir + \"rt_core.o\\\" \\\"\" + rt_dir + \"rt_fs.o\\\" \\\"\" + rt_dir + \"rt_proc.o\\\" \\\"\" +",
-    "doc": ""
-  },
-  "miniz_obj": {
-    "kind": "variable",
-    "signature": "let miniz_obj = self_dir + \"\\\\bootstrap\\\\miniz.o\"",
-    "doc": ""
-  },
-  "cmd1": {
-    "kind": "variable",
-    "signature": "let cmd1 = llc + \" -O0 -filetype=obj \\\"\" + ir_path + \"\\\" -o \\\"\" + obj_path + \"\\\"\"",
-    "doc": "llc -O0 -filetype=obj <ir> -o <obj>\ncmd1：程序路径（llc）不带引号——LLVM_HOME 默认无空格；命令以引号开头会触发\ncmd /c 的引号剥除陷阱（_popen 走 cmd.exe）。文件路径加引号（用户路径可能含空格）。"
-  },
-  "r1": {
-    "kind": "variable",
-    "signature": "let r1 = rt_sys_exec(cmd1)",
-    "doc": ""
-  },
-  "native_objs": {
-    "kind": "variable",
-    "signature": "let native_objs: array<string> = []",
-    "doc": "P0-2：先把 .spk 包 [native] sources 声明的 .cpp/.c 编译为 .o\n输出到 <obj_path>_native_<n>.o（与 .obj 同目录，必定可写；避免依赖 cwd 下的 build/）"
-  },
-  "nsrc": {
-    "kind": "variable",
-    "signature": "let nsrc = main_native_sources[ni] as string",
-    "doc": ""
-  },
-  "nobj": {
-    "kind": "variable",
-    "signature": "let nobj = obj_path + \"_native_\" + int_to_str(ni) + \".o\"",
-    "doc": ""
-  },
-  "ncmd": {
-    "kind": "variable",
-    "signature": "let ncmd = clang + \" -std=c++20 -O0 -c \\\"\" + nsrc + \"\\\" -o \\\"\" + nobj + \"\\\" -D_CRT_SECURE_NO_WARNINGS 2>&1\"",
-    "doc": ""
-  },
-  "nrc": {
-    "kind": "variable",
-    "signature": "let nrc = rt_sys_exec(ncmd)",
-    "doc": ""
-  },
-  "cmd2": {
-    "kind": "variable",
-    "signature": "let cmd2 = clang + \" -std=c++17 \\\"\" + obj_path + \"\\\" \" + rt_objs + \" \\\"\" + miniz_obj + \"\\\"\"",
-    "doc": "cmd2：clang 不带引号（同 cmd1，避免 cmd /c 引号剥除陷阱）；文件/库路径加引号"
-  },
-  "oi": {
-    "kind": "variable",
-    "signature": "let oi = 0",
-    "doc": ""
-  },
-  "ldi": {
-    "kind": "variable",
-    "signature": "let ldi = 0",
-    "doc": ""
-  },
-  "lki": {
-    "kind": "variable",
-    "signature": "let lki = 0",
-    "doc": ""
-  },
-  "r2": {
-    "kind": "variable",
-    "signature": "let r2 = rt_sys_exec(cmd2)",
-    "doc": ""
-  },
-  "ci2": {
-    "kind": "variable",
-    "signature": "let ci2 = 0",
-    "doc": "native .o 是中间产物，链接结束即可清理（成功/失败都清）"
-  },
-  "main": {
-    "kind": "function",
-    "signature": "kimo main() -> int",
-    "doc": "主入口"
-  },
-  "args": {
-    "kind": "variable",
-    "signature": "let args = e.items",
-    "doc": "参数检查"
-  },
-  "n_args": {
-    "kind": "variable",
-    "signature": "let n_args = len(args)",
-    "doc": ""
-  },
-  "arg1": {
-    "kind": "variable",
-    "signature": "let arg1 = args[1] as string",
-    "doc": ""
-  },
-  "i_st": {
-    "kind": "variable",
-    "signature": "let i_st = 1",
-    "doc": "---- 统一扫描：--strict 任意位置生效（严格态唯一触发方式；查询/编译路径共用）----"
-  },
-  "i2": {
-    "kind": "variable",
-    "signature": "let i2 = 1",
-    "doc": "---- Phase 14：LSP/查询类 CLI（flag 可在 args[1] 或文件之后）----"
-  },
-  "a2": {
-    "kind": "variable",
-    "signature": "let a2 = args[i2] as string",
-    "doc": ""
-  },
-  "src_dir": {
-    "kind": "variable",
-    "signature": "let src_dir = args[2] as string",
-    "doc": ""
-  },
-  "out_spk": {
-    "kind": "variable",
-    "signature": "let out_spk = args[3] as string",
-    "doc": ""
-  },
-  "zrc": {
-    "kind": "variable",
-    "signature": "let zrc = zip_pack(src_dir, out_spk)",
-    "doc": ""
-  },
-  "spk": {
-    "kind": "variable",
-    "signature": "let spk = args[2] as string",
-    "doc": ""
-  },
-  "out_dir": {
-    "kind": "variable",
-    "signature": "let out_dir = args[3] as string",
-    "doc": ""
-  },
-  "sbg_path": {
-    "kind": "variable",
-    "signature": "let sbg_path = dir + \"\\\\shadow.sbg\"",
-    "doc": ""
-  },
-  "name": {
-    "kind": "variable",
-    "signature": "let name = tc_strict_resolve_name(ctx, t.name)",
-    "doc": "严格态：裸类型名先归一为注册名（mangled），后续查找/比较全用注册名（等价 Java FQN 符号表）"
-  },
-  "i0": {
-    "kind": "variable",
-    "signature": "let i0 = len(dir) - 1",
-    "doc": ""
-  },
-  "sbg": {
-    "kind": "variable",
-    "signature": "let sbg = \"[package]\\nname = \\\"\" + name + \"\\\"\\nversion = \\\"0.1.0\\\"\\nabi_version = 1\\n\\n[deps]\\n\"",
-    "doc": ""
-  },
-  "wrc": {
-    "kind": "variable",
-    "signature": "let wrc = file_write(sbg_path, sbg)",
-    "doc": ""
-  },
-  "i_s": {
-    "kind": "variable",
-    "signature": "let i_s = 2",
-    "doc": "--strict：唯一严格态触发方式（Phase 15）；dsb 行恢复纯 `dsb <name>;` 语义，不再承载 strict 关键字\n（统一扫描已在查询分派前执行，此处保留向后兼容）"
-  },
-  "main_file": {
-    "kind": "variable",
-    "signature": "let main_file = arg1",
-    "doc": "文件参数：arg1 若为 flag（如 `shadow --strict foo.shadow`），取第一个非 flag 参数"
-  },
-  "i_f2": {
-    "kind": "variable",
-    "signature": "let i_f2 = 2",
-    "doc": ""
-  },
-  "a_f2": {
-    "kind": "variable",
-    "signature": "let a_f2 = args[i_f2] as string",
-    "doc": ""
-  },
-  "out_path": {
-    "kind": "variable",
-    "signature": "let out_path = \"\"",
-    "doc": "解析参数：找 -o 或 --run"
-  },
-  "do_run": {
-    "kind": "variable",
-    "signature": "let do_run = 0",
-    "doc": ""
-  },
-  "ir_path": {
-    "kind": "variable",
-    "signature": "let ir_path = out_path",
-    "doc": "确定输出路径"
-  },
-  "rc": {
-    "kind": "variable",
-    "signature": "let rc = file_write(ir_path, ir)",
-    "doc": ""
-  },
-  "exe_path": {
-    "kind": "variable",
-    "signature": "let exe_path = main_file + \".exe\"",
-    "doc": ""
-  },
-  "obj_path": {
-    "kind": "variable",
-    "signature": "let obj_path = main_file + \".obj\"",
-    "doc": ""
-  },
-  "self_dir": {
-    "kind": "variable",
-    "signature": "let self_dir = main_exe_dir(args[0] as string)",
-    "doc": ""
-  },
-  "link_rc": {
-    "kind": "variable",
-    "signature": "let link_rc = main_link_exe(ir_path, obj_path, exe_path, self_dir)",
-    "doc": "编译器自身所在目录（rt 层与其同目录）"
-  },
-  "run_cmd": {
-    "kind": "variable",
-    "signature": "let run_cmd = \"\\\"\" + exe_path + \"\\\"\"",
-    "doc": "运行"
-  },
-  "ol": {
-    "kind": "variable",
-    "signature": "let ol = len(out)",
-    "doc": ""
-  },
   "api_index_compile": {
     "kind": "function",
     "signature": "pub kimo api_index_compile(path: string, arg0: string, mem_src: string) -> int",
     "doc": "索引快路径：用 C 轻量索引器（纯词法，0.1s 级）填充四张 meta 表。\n语义 = 编译器 api_check 的 fmeta/smeta/emeta/gmeta 输出（已逐字节验证）；\n差异仅 ① 泛型单态化特化副本不产出（运行期产物，索引器无法预知）；\n② parse 报错 / import 无法解析时返回 0（由调用方回退全量编译）。\n返回 1=索引成功（meta 表已填，api_nodes 为空——只读符号类查询可用）；\n返回 0=索引不可用（调用方走 api_load_combined + api_check 全量编译）。"
+  },
+  "f": {
+    "kind": "variable",
+    "signature": "let f = idx_fmeta()",
+    "doc": "空串保护：str_split(\"\", \"\\n\") 返回 [\"\\\"]，与编译器空表语义（[]）不一致"
+  },
+  "s": {
+    "kind": "variable",
+    "signature": "let s = idx_smeta()",
+    "doc": ""
   },
   "e": {
     "kind": "variable",
@@ -1854,6 +154,16 @@
     "signature": "pub kimo api_demangle(n: string) -> string",
     "doc": "内部符号名 → 源码原名：__mod_<mod>__<name> ⇒ <name>。\n兼容态 TC 把私有符号按所属模块 mangle 以实现命名空间隔离（tc_reg_name_for），\n但 LSP / 查询 CLI 面向用户，必须回显源码里写的名字。模块名本身可含单下划线\n（如 rng_basic），故从固定前缀 \"__mod_\" 之后扫描第一处 \"__\" 作为分隔。"
   },
+  "ln": {
+    "kind": "variable",
+    "signature": "let ln = len(n)",
+    "doc": ""
+  },
+  "i": {
+    "kind": "variable",
+    "signature": "let i = 0",
+    "doc": "函数定义命中（fmeta）"
+  },
   "api_hit_info": {
     "kind": "variable",
     "signature": "pub let api_hit_info: string = \"\"",
@@ -1869,10 +179,30 @@
     "signature": "pub kimo api_atoi(s: string) -> int",
     "doc": "手写 atoi（parse_int 在宿主编译下对 any 参数不可靠；字符码 48-57）"
   },
+  "n": {
+    "kind": "variable",
+    "signature": "let n = len(t)",
+    "doc": "§3.8 通配符导入：import a.b.* 等价于 import a.b，\n由「目录=包」逻辑（main_collect_dir）展开目录下全部 .shadow。\n注意模块加载走的是本文本扫描，不经过 parser 的 imports 数组，故必须在此剥离。"
+  },
+  "val": {
+    "kind": "variable",
+    "signature": "let val = 0",
+    "doc": ""
+  },
+  "c": {
+    "kind": "variable",
+    "signature": "let c = s[i]",
+    "doc": ""
+  },
   "api_last_index_of": {
     "kind": "function",
     "signature": "pub kimo api_last_index_of(s: string, needle: string) -> int",
     "doc": "最后一次出现位置（-1 未找到）"
+  },
+  "nl": {
+    "kind": "variable",
+    "signature": "let nl = len(needle)",
+    "doc": ""
   },
   "sub": {
     "kind": "variable",
@@ -1884,10 +214,25 @@
     "signature": "pub kimo api_json_escape(s: string) -> string",
     "doc": "JSON 字符串转义（0.4 无内建 json_escape）"
   },
+  "parts": {
+    "kind": "variable",
+    "signature": "let parts: array<string> = []",
+    "doc": "组装 JSON"
+  },
   "api_type_name": {
     "kind": "function",
     "signature": "pub kimo api_type_name(t: Type) -> string",
     "doc": "类型显示名（递归展开 array<..>/dict<..>/fn 签名）"
+  },
+  "k": {
+    "kind": "variable",
+    "signature": "let k = 0",
+    "doc": "recv 必须是完整 token：跳过空白后紧跟 '=' 或 ':'"
+  },
+  "inner": {
+    "kind": "variable",
+    "signature": "let inner = api_type_name(t.elem_type)",
+    "doc": ""
   },
   "pt": {
     "kind": "variable",
@@ -1899,6 +244,11 @@
     "signature": "let ptp = pt as any",
     "doc": ""
   },
+  "pi": {
+    "kind": "variable",
+    "signature": "let pi = 0",
+    "doc": "参数类型匹配（Self → type_name）"
+  },
   "api_loc_contains": {
     "kind": "function",
     "signature": "pub kimo api_loc_contains(loc: Location, line: int, col: int) -> int",
@@ -1908,6 +258,11 @@
     "kind": "function",
     "signature": "pub kimo api_loc_area(loc: Location) -> long",
     "doc": "区间面积（越小越深）"
+  },
+  "dl": {
+    "kind": "variable",
+    "signature": "let dl = t.line - 1 - prev_line",
+    "doc": "delta 编码：行增量 / 列增量（与上一个 token 相对）"
   },
   "w": {
     "kind": "variable",
@@ -1934,15 +289,50 @@
     "signature": "pub kimo api_loc_str(loc: Location) -> string",
     "doc": "loc → \"L:C-EL:EC\"（1-based 半开）"
   },
+  "p1": {
+    "kind": "variable",
+    "signature": "let p1 = int_to_str(loc.line) + \":\" + int_to_str(loc.col)",
+    "doc": ""
+  },
+  "p2": {
+    "kind": "variable",
+    "signature": "let p2 = int_to_str(loc.end_line) + \":\" + int_to_str(loc.end_col)",
+    "doc": ""
+  },
   "api_extract_lc": {
     "kind": "function",
     "signature": "pub kimo api_extract_lc(seg: string) -> string",
     "doc": "============ 编译（check）============\n从 \"path:L:C: message\" 提取 L、C、message；返回 \"L|C|message\""
   },
+  "mi": {
+    "kind": "variable",
+    "signature": "let mi = -1",
+    "doc": "找 \": \" 最后一次出现（message 分隔）；message 为空时退化为 \":\""
+  },
+  "head": {
+    "kind": "variable",
+    "signature": "let head = seg",
+    "doc": ""
+  },
   "message": {
     "kind": "variable",
     "signature": "let message = \"\"",
     "doc": "真实错误信息在 \"SH-TCxxx: error: \" 之后的 tail 中（seg 里只有 file:L:C:，无消息文本）"
+  },
+  "ci": {
+    "kind": "variable",
+    "signature": "let ci = api_last_index_of(seg, \":\")",
+    "doc": "退化：无 \": \"，尝试 \":\"（如 \"path:1:1\"）"
+  },
+  "c2": {
+    "kind": "variable",
+    "signature": "let c2 = -1",
+    "doc": "head 最后两个冒号 → L:C"
+  },
+  "c1": {
+    "kind": "variable",
+    "signature": "let c1 = substr2(h3, 0, 1)",
+    "doc": "3 位扩展为 6 位"
   },
   "ch": {
     "kind": "variable",
@@ -1959,6 +349,11 @@
     "signature": "let col = 1",
     "doc": ""
   },
+  "out": {
+    "kind": "variable",
+    "signature": "let out: any = rt_malloc(total + 1)",
+    "doc": "生成"
+  },
   "api_range_end": {
     "kind": "function",
     "signature": "pub kimo api_range_end(rng: string, line: string, col: string) -> string",
@@ -1969,9 +364,19 @@
     "signature": "let fallback = line + \":\" + col",
     "doc": ""
   },
+  "p": {
+    "kind": "variable",
+    "signature": "let p = str_split(rng, \":\")",
+    "doc": ""
+  },
   "rl": {
     "kind": "variable",
     "signature": "let rl = p[0] as string",
+    "doc": ""
+  },
+  "rc": {
+    "kind": "variable",
+    "signature": "let rc = p[1] as string",
     "doc": ""
   },
   "el": {
@@ -1997,6 +402,16 @@
   "colon": {
     "kind": "variable",
     "signature": "let colon = str_index_of(msg, \":\")",
+    "doc": ""
+  },
+  "code": {
+    "kind": "variable",
+    "signature": "let code = \"\"",
+    "doc": ""
+  },
+  "rest": {
+    "kind": "variable",
+    "signature": "let rest = msg",
     "doc": ""
   },
   "at_i": {
@@ -2069,6 +484,16 @@
     "signature": "pub kimo api_check(source: string, file: string) -> int",
     "doc": "库模式编译：source → 全局结果；返回 stage（0=lex 1=parse 2=check）"
   },
+  "toks": {
+    "kind": "variable",
+    "signature": "let toks = tokenize(source, file)",
+    "doc": ""
+  },
+  "prog": {
+    "kind": "variable",
+    "signature": "let prog = parse(toks, file)",
+    "doc": ""
+  },
   "parse_rngs": {
     "kind": "variable",
     "signature": "let parse_rngs = ps_get_diag_ranges()",
@@ -2078,6 +503,11 @@
     "kind": "variable",
     "signature": "let np = len(api_parse_raw)",
     "doc": ""
+  },
+  "n_errs": {
+    "kind": "variable",
+    "signature": "let n_errs = tc_check_program(prog)",
+    "doc": "0.5：唯一类型检查入口（恒严格态，无兼容分支）"
   },
   "tc_rngs": {
     "kind": "variable",
@@ -2119,10 +549,20 @@
     "signature": "let pm = pp.name + \"|\" + int_to_str(pp.loc.line) + \"|\" + int_to_str(pp.loc.col) + \"|\" +",
     "doc": ""
   },
+  "sig": {
+    "kind": "variable",
+    "signature": "let sig = \"\"",
+    "doc": "hash 字段三段编码：\"<自身源码 hash>|<自身签名 hash>|<世界签名指纹>\""
+  },
   "rtname": {
     "kind": "variable",
     "signature": "let rtname = api_type_name(bf.return_type)",
     "doc": ""
+  },
+  "fm": {
+    "kind": "variable",
+    "signature": "let fm = api_demangle(bf.name) + \"|\" + int_to_str(bf.loc.line) + \"|\" + int_to_str(bf.loc.col) + \"|\" +",
+    "doc": "符号名必须回显源码原名：兼容态私有函数在 TC 注册期被 mangle 成\n__mod_<mod>__<name>（符号隔离），若原样吐给 LSP/查询层，用户会看到\n`func: __mod_rng_basic__add` 这种内部名（rng_basic / rng_multiline 回归）。"
   },
   "si2": {
     "kind": "variable",
@@ -2199,6 +639,11 @@
     "signature": "pub kimo api_load_combined(main_path: string, arg0: string, mem_src: string) -> string",
     "doc": "============ 严格态模块图加载（main_load_combined 的库封装） ============\nCLI（main_query_mode）与 LSP（lsp_compile）共用同一份模块加载逻辑。\nmem_src 非空时用内存缓冲区覆盖主模块（LSP didChange 后的最新内容），\n实现「用编辑器缓冲区编译」；主文件在模块图最前、行号不偏移。\n注意：本模块 `import main;`（单段 → src/main.shadow）形成 main ↔ compile_api\n循环依赖。按 §3.9 Java 规则循环 import 合法（main_collect_module 命中 DFS\n路径栈直接返回成功），禁止的是循环*继承*。"
   },
+  "key": {
+    "kind": "variable",
+    "signature": "let key = main_main_key(main_path)",
+    "doc": ""
+  },
   "combined": {
     "kind": "variable",
     "signature": "let combined = api_load_combined(path, lsp_arg0, src)",
@@ -2242,6 +687,11 @@
   "api_func_count": {
     "kind": "function",
     "signature": "pub kimo api_func_count() -> int",
+    "doc": ""
+  },
+  "cnt": {
+    "kind": "variable",
+    "signature": "let cnt = 0",
     "doc": ""
   },
   "api_struct_count": {
@@ -2294,6 +744,11 @@
     "signature": "let e0 = e as any",
     "doc": ""
   },
+  "nm": {
+    "kind": "variable",
+    "signature": "let nm = \"-\"",
+    "doc": "防御：parser 省略的字段在宿主下是 null 而非空值，直接拼接会 AV\n空字段统一写 \"-\" 占位，保证 str_split 段数恒为 10"
+  },
   "nm_raw": {
     "kind": "variable",
     "signature": "let nm_raw = e.str1",
@@ -2309,6 +764,11 @@
     "signature": "let l1 = 0",
     "doc": ""
   },
+  "l2": {
+    "kind": "variable",
+    "signature": "let l2 = 0",
+    "doc": ""
+  },
   "lc_p": {
     "kind": "variable",
     "signature": "let lc_p = lc as any",
@@ -2318,6 +778,11 @@
     "kind": "variable",
     "signature": "let ty = \"-\"",
     "doc": "类型：inferred_type 在 0.4 恒为合法 Type（prelude mk_expr 预填 TYPE_INFER\n哨兵，TC 回填真实类型）。TYPE_INFER 表示未推断 → 写 \"-\" 占位。"
+  },
+  "it": {
+    "kind": "variable",
+    "signature": "let it = e.inferred_type",
+    "doc": ""
   },
   "itk": {
     "kind": "variable",
@@ -2364,9 +829,19 @@
     "signature": "let k1 = 0",
     "doc": ""
   },
+  "a2": {
+    "kind": "variable",
+    "signature": "let a2 = s.items2",
+    "doc": ""
+  },
   "a2p": {
     "kind": "variable",
     "signature": "let a2p = a2 as any",
+    "doc": ""
+  },
+  "k2": {
+    "kind": "variable",
+    "signature": "let k2 = 0",
     "doc": ""
   },
   "a3": {
@@ -2454,6 +929,11 @@
     "signature": "let cf0 = match cdef { Some(x) => x, None => 0 as FuncDef }",
     "doc": ""
   },
+  "cf": {
+    "kind": "variable",
+    "signature": "let cf = cf0 as FuncDef",
+    "doc": ""
+  },
   "cfp": {
     "kind": "variable",
     "signature": "let cfp = cf as any",
@@ -2502,6 +982,11 @@
   "is_expr": {
     "kind": "variable",
     "signature": "let is_expr = str_eq(tag, \"E\")",
+    "doc": ""
+  },
+  "a": {
+    "kind": "variable",
+    "signature": "let a = api_span_area(ln, cl, eln, ecl)",
     "doc": ""
   },
   "q1": {
@@ -2579,6 +1064,11 @@
     "signature": "let fec = api_atoi(fm[4] as string)",
     "doc": ""
   },
+  "gl": {
+    "kind": "variable",
+    "signature": "let gl = api_atoi(gm[1] as string)",
+    "doc": ""
+  },
   "gc": {
     "kind": "variable",
     "signature": "let gc = api_atoi(gm[2] as string)",
@@ -2603,6 +1093,26 @@
     "kind": "variable",
     "signature": "let bare = tc_bare_name(type_name)",
     "doc": ""
+  },
+  "sd": {
+    "kind": "variable",
+    "signature": "let sd = api_prog.structs[i] as StructDef",
+    "doc": ""
+  },
+  "j": {
+    "kind": "variable",
+    "signature": "let j = 0",
+    "doc": "该函数体内的顶层语句（depth==1，body 块本身 depth==0 不列）"
+  },
+  "fd": {
+    "kind": "variable",
+    "signature": "let fd = tc_func_lookup(ctx, name)",
+    "doc": "函数引用 → 改写为 EXPR_CLOSURE"
+  },
+  "ed": {
+    "kind": "variable",
+    "signature": "let ed = tc_enum_lookup(ctx, name)",
+    "doc": "enum 透传 param_types"
   },
   "vd": {
     "kind": "variable",
@@ -2664,6 +1174,11 @@
     "signature": "pub kimo api_ident_at(line: int, col: int) -> string",
     "doc": "从源码提取 (line,col) 处的标识符（1-based）"
   },
+  "lines": {
+    "kind": "variable",
+    "signature": "let lines = str_split(src, \"\\n\")",
+    "doc": "本文件内容（keep_dsb=0 去 dsb 行）"
+  },
   "start": {
     "kind": "variable",
     "signature": "let start = col",
@@ -2714,6 +1229,11 @@
     "signature": "let m4 = fm[4] as string",
     "doc": ""
   },
+  "im": {
+    "kind": "variable",
+    "signature": "let im = str_split(api_imeta[i] as string, \"|\")",
+    "doc": ""
+  },
   "lp": {
     "kind": "variable",
     "signature": "let lp = str_split(api_acc_refs[0] as string, \"|\")",
@@ -2754,6 +1274,11 @@
     "signature": "let pos1 = dp[1] as string",
     "doc": ""
   },
+  "pos": {
+    "kind": "variable",
+    "signature": "let pos = pos0 + \"|\" + pos1",
+    "doc": ""
+  },
   "api_g_builtin_cache": {
     "kind": "variable",
     "signature": "let api_g_builtin_cache: array<string> = []",
@@ -2762,6 +1287,11 @@
   "api_builtin_entries": {
     "kind": "function",
     "signature": "pub kimo api_builtin_entries() -> array<string>",
+    "doc": ""
+  },
+  "b": {
+    "kind": "variable",
+    "signature": "let b: array<string> = []",
     "doc": ""
   },
   "api_is_builtin": {
@@ -2807,6 +1337,11 @@
   "n3": {
     "kind": "variable",
     "signature": "let n3 = gm[0] as string",
+    "doc": ""
+  },
+  "t3": {
+    "kind": "variable",
+    "signature": "let t3 = gm[5] as string",
     "doc": ""
   },
   "bent": {
@@ -2863,6 +1398,11 @@
     "kind": "variable",
     "signature": "let bdoc = api_builtin_doc(word)",
     "doc": ""
+  },
+  "t": {
+    "kind": "variable",
+    "signature": "let t = mk_type(TYPE_ARRAY)",
+    "doc": "array<string>：元素类型必须细化，否则 parts[0] 被 codegen 当 int 数组\n（shadow_array_get_int + inttoptr → 64 位指针截断崩溃）"
   },
   "api_func_doc_at": {
     "kind": "function",
@@ -2997,6 +1537,11 @@
   "fidx": {
     "kind": "variable",
     "signature": "let fidx = api_atoi(f[1] as string)",
+    "doc": ""
+  },
+  "dep": {
+    "kind": "variable",
+    "signature": "let dep = api_atoi(f[2] as string)",
     "doc": ""
   },
   "sh": {
@@ -3354,6 +1899,11 @@
     "signature": "let arr_ty = llvm_type_of(const_arr)",
     "doc": ""
   },
+  "name": {
+    "kind": "variable",
+    "signature": "let name = tc_strict_resolve_name(ctx, t.name)",
+    "doc": "严格态：裸类型名先归一为注册名（mangled），后续查找/比较全用注册名（等价 Java FQN 符号表）"
+  },
   "i8_ptr_ty": {
     "kind": "variable",
     "signature": "let i8_ptr_ty = llvm_ptr_ty(llvm_i8(cg_ctx), 0)",
@@ -3519,6 +2069,11 @@
     "signature": "pub kimo cg_gc_leave_frame() -> void",
     "doc": ""
   },
+  "args": {
+    "kind": "variable",
+    "signature": "let args = e.items",
+    "doc": "参数检查"
+  },
   "cg_gc_root_set_if_ptr": {
     "kind": "function",
     "signature": "pub kimo cg_gc_root_set_if_ptr(slot_ptr: any, val: any, kind: int) -> void",
@@ -3622,6 +2177,11 @@
   "gptr": {
     "kind": "variable",
     "signature": "let gptr = cg_global_lookup(mi.strval)",
+    "doc": ""
+  },
+  "gv": {
+    "kind": "variable",
+    "signature": "let gv = llvm_load(cg_builder, gty, gptr, \"gloadtmp\")",
     "doc": ""
   },
   "slot_ptr": {
@@ -4039,6 +2599,11 @@
     "signature": "let lk = cg_get_reg_kind(mi.arg1)",
     "doc": ""
   },
+  "rk": {
+    "kind": "variable",
+    "signature": "let rk = cg_get_reg_kind(mi.arg2)",
+    "doc": ""
+  },
   "is_str_eq": {
     "kind": "variable",
     "signature": "let is_str_eq = cg_is_str_eq_op(lk, rk, binop)",
@@ -4349,6 +2914,11 @@
     "signature": "let arg_regs = mi.args",
     "doc": ""
   },
+  "n_args": {
+    "kind": "variable",
+    "signature": "let n_args = len(arg_regs)",
+    "doc": ""
+  },
   "fn_val": {
     "kind": "variable",
     "signature": "let fn_val = llvm_get_fn(cg_mod, fn_name)",
@@ -4403,6 +2973,11 @@
     "kind": "variable",
     "signature": "let esslot = cg_sf_intr_next()",
     "doc": "§5.2.4：env 在 store 循环与 rt_spawn_thunk 之间没有其他根指向它"
+  },
+  "ai": {
+    "kind": "variable",
+    "signature": "let ai = 0",
+    "doc": "递归检查其余实参（未绑定参数位置）"
   },
   "arg_reg": {
     "kind": "variable",
@@ -4664,6 +3239,11 @@
     "signature": "pub kimo cg_gen_enum_gettag(mi: MirInst) -> void",
     "doc": "拆分 helper：cg_gen_inst 过大触发旧宿主 slot 上限（历史约束）"
   },
+  "r1": {
+    "kind": "variable",
+    "signature": "let r1 = cg_get_reg(1)",
+    "doc": ""
+  },
   "r1n": {
     "kind": "variable",
     "signature": "let r1n = 0",
@@ -4809,6 +3389,11 @@
     "signature": "let ar = mi.args[ai] as int",
     "doc": ""
   },
+  "ri": {
+    "kind": "variable",
+    "signature": "let ri = 1",
+    "doc": "--refs：第二行输出主模块各顶层函数的引用计数（\"name|count;...\"），\n供 LSP codeLens 异步刷新（子进程后台跑完整检查，不阻塞编辑器）。"
+  },
   "term": {
     "kind": "variable",
     "signature": "let term = blk.terminator",
@@ -4854,6 +3439,16 @@
     "signature": "let slot = 0",
     "doc": ""
   },
+  "r": {
+    "kind": "variable",
+    "signature": "let r = ps_cur_range()",
+    "doc": "旁路记录出错 token 的完整区间（全部调用点都在「当前 token 即出错 token」时刻触发）"
+  },
+  "need": {
+    "kind": "variable",
+    "signature": "let need = 0",
+    "doc": ""
+  },
   "bi2": {
     "kind": "variable",
     "signature": "let bi2 = 0",
@@ -4883,6 +3478,11 @@
     "kind": "variable",
     "signature": "let mi2 = 0",
     "doc": "同步改写 trait impl 方法符号：__impl__<type>__<trait>__<method> 的两段"
+  },
+  "ni": {
+    "kind": "variable",
+    "signature": "let ni = 0",
+    "doc": "命名参数校验：arg_names[i] 必须存在于函数参数列表\n（0.3 语义；tc-fail_named_param_wrong_name：f(x:1, nonexistent:2) 应拒绝）"
   },
   "ki": {
     "kind": "variable",
@@ -4982,6 +3582,11 @@
   "len_v": {
     "kind": "variable",
     "signature": "let len_v = llvm_const_int(i64_ty, sf_n * 8, 1)",
+    "doc": ""
+  },
+  "ra": {
+    "kind": "variable",
+    "signature": "let ra: array<any> = []",
     "doc": ""
   },
   "argc_val": {
@@ -5204,6 +3809,16 @@
     "signature": "let ctx = llvm_ctx_create()",
     "doc": ""
   },
+  "mod": {
+    "kind": "variable",
+    "signature": "let mod = llvm_mod_create(\"shadow_module\", ctx)",
+    "doc": ""
+  },
+  "ir": {
+    "kind": "variable",
+    "signature": "let ir = main_compile_source(src, main_file)",
+    "doc": "编译"
+  },
   "cg_gen_program_multi": {
     "kind": "function",
     "signature": "pub kimo cg_gen_program_multi(modules: array<Program>, mfuncs_list: array<any>) -> string",
@@ -5212,6 +3827,11 @@
   "final_mod": {
     "kind": "variable",
     "signature": "let final_mod = llvm_mod_create(\"shadow_program\", ctx)",
+    "doc": ""
+  },
+  "mf": {
+    "kind": "variable",
+    "signature": "let mf = mfuncs_list[bi] as array<MirFunc>",
     "doc": ""
   },
   "Token": {
@@ -6584,6 +5204,11 @@
     "signature": "let pii = pi as int",
     "doc": ""
   },
+  "mj": {
+    "kind": "variable",
+    "signature": "let mj = parts[0] as string",
+    "doc": ""
+  },
   "sv_is_numeric": {
     "kind": "function",
     "signature": "pub kimo sv_is_numeric(id: string) -> int",
@@ -6714,6 +5339,11 @@
     "signature": "pub kimo next_node_id() -> int",
     "doc": "分配新 NodeId"
   },
+  "id": {
+    "kind": "variable",
+    "signature": "let id = g_node_id_counter",
+    "doc": ""
+  },
   "mk_expr": {
     "kind": "function",
     "signature": "pub kimo mk_expr(kind: int, loc: Location) -> Expr",
@@ -6768,6 +5398,11 @@
     "kind": "variable",
     "signature": "let int_part: double = 0.0",
     "doc": ""
+  },
+  "d": {
+    "kind": "variable",
+    "signature": "let d = main_dsb_of(src)",
+    "doc": "§3.9 Java 规则：dsb 必须 == 文件 basename（不含 .shadow）。\n对应 Java「class 名 == 文件名」，包（命名空间）由目录路径自动派生。"
   },
   "frac": {
     "kind": "variable",
@@ -6969,6 +5604,11 @@
     "signature": "pub kimo hir_lower_expr(e: Expr, env: HirEnv) -> HirExpr",
     "doc": "============ 表达式 lowering ============"
   },
+  "h": {
+    "kind": "variable",
+    "signature": "let h = hir_mk_expr(k)",
+    "doc": ""
+  },
   "children": {
     "kind": "variable",
     "signature": "let children: array<HirExpr> = []",
@@ -7164,10 +5804,20 @@
     "signature": "let stmts = body.items",
     "doc": ""
   },
+  "hf": {
+    "kind": "variable",
+    "signature": "let hf = HirFunc",
+    "doc": ""
+  },
   "hir_lower_program": {
     "kind": "function",
     "signature": "pub kimo hir_lower_program(prog: Program) -> array<HirFunc>",
     "doc": "程序 lowering：返回 array<HirFunc>"
+  },
+  "hfuncs": {
+    "kind": "variable",
+    "signature": "let hfuncs: array<HirFunc> = []",
+    "doc": "Phase 11：hir/mir 按模块跳过（缓存命中 → 从 .lu 加载 MIR；否则 lower + 收集供 .lu 存储）"
   },
   "lx_src": {
     "kind": "variable",
@@ -7213,6 +5863,11 @@
     "kind": "function",
     "signature": "pub kimo lx_chr(b: int, idx: int) -> string",
     "doc": "字节码 b（出现在 idx 处）→ 单字符字符串。摊还 O(1)。"
+  },
+  "hit": {
+    "kind": "variable",
+    "signature": "let hit = lx_chas[b] as int",
+    "doc": "注意：宿主不支持 `expr as T == v` 连写（与 `(expr as T).field` 同源限制），须经中间变量"
   },
   "lx_cur": {
     "kind": "function",
@@ -7404,6 +6059,11 @@
     "signature": "pub kimo lsp_json_str(json: string, key: string) -> string",
     "doc": "JSON 字符串叶子值（剥引号后 unescape）"
   },
+  "raw": {
+    "kind": "variable",
+    "signature": "let raw = lsp_rt_json_raw(json, key)",
+    "doc": ""
+  },
   "lsp_unescape": {
     "kind": "function",
     "signature": "pub kimo lsp_unescape(s: string) -> string",
@@ -7523,6 +6183,11 @@
     "kind": "function",
     "signature": "pub kimo lsp_apply_change(uri: string, range_json: string, new_text: string) -> void",
     "doc": "应用 LSP 增量补丁（didChange contentChanges: range/text）"
+  },
+  "src": {
+    "kind": "variable",
+    "signature": "let src = lsp_doc_get(uri)",
+    "doc": "计算文档行数"
   },
   "start_json": {
     "kind": "variable",
@@ -7669,6 +6334,11 @@
     "signature": "pub kimo lsp_compile(uri: string) -> void",
     "doc": "对文档 uri 编译（didChange/didOpen 后调用；查询前确保调用）"
   },
+  "t0": {
+    "kind": "variable",
+    "signature": "let t0 = c_clock()",
+    "doc": "TIMING-DBG-TEMP"
+  },
   "merr": {
     "kind": "variable",
     "signature": "let merr = api_import_err()",
@@ -7694,10 +6364,20 @@
     "signature": "kimo lsp_compile_fast_inproc(uri: string) -> void",
     "doc": "常驻快诊断（进程内 parse-only）：不 spawn 子进程（消除 ~520ms 启动 + LLVM-C.dll 加载），\n且 parse-only 跳过 30KB runtime_lib 重解析（~530ms），仅解析编辑器缓冲区 → ~50-100ms 给出\n语法级诊断（缺分号 / 错 token / 未闭合括号等），坐标与完整编译一致。用于 didChange/didOpen\n后即时反馈；完整类型检查由 lsp_compile_async 交后台子进程补推。标志先保存后还原，避免污染\n后续全量编译（lsp_compile 依赖 main_diag_fast==0 才拼接 runtime_lib）。"
   },
+  "ver": {
+    "kind": "variable",
+    "signature": "let ver = lsp_doc_get_version(uri)",
+    "doc": ""
+  },
   "lsp_index_compile": {
     "kind": "function",
     "signature": "pub kimo lsp_index_compile(uri: string) -> int",
     "doc": "C 轻量索引器快路径：纯词法扫描（0.1s 级）填充 fmeta/smeta/emeta/gmeta 四表。\n语义与 api_check 的 meta 输出一致（已验证逐字节相同），仅不含运行期生成的\n泛型特化符号。索引不可用（parse 报错 / import 无法解析）返回 0，调用方回退全量编译。\n注意：不产生 api_nodes / api_tokens / api_sdiags —— 表达式级查询与诊断不走此路径。"
+  },
+  "ok": {
+    "kind": "variable",
+    "signature": "let ok = zip_unpack(spk_full, final_dir)",
+    "doc": "落位：解包到 final（幂等覆盖），并写入内容戳"
   },
   "lsp_index_ensure_compiled": {
     "kind": "function",
@@ -7788,6 +6468,11 @@
     "kind": "function",
     "signature": "kimo lsp_spawn_worker(uri: string, kind: string) -> void",
     "doc": "派发单个 worker（指定通道）。同一 uri+kind 已有在途 job 则跳过。"
+  },
+  "dir": {
+    "kind": "variable",
+    "signature": "let dir = \"\"",
+    "doc": "主文件目录 = 主模块根（project_root）"
   },
   "seqs": {
     "kind": "variable",
@@ -7909,6 +6594,11 @@
     "signature": "kimo lsp_ref_count_of(cache: string, name: string) -> int",
     "doc": ""
   },
+  "segs": {
+    "kind": "variable",
+    "signature": "let segs = str_split(cache, \";\")",
+    "doc": ""
+  },
   "kv": {
     "kind": "variable",
     "signature": "let kv = str_split(s, \"|\")",
@@ -7993,6 +6683,11 @@
     "kind": "function",
     "signature": "pub kimo lsp_combined_loc_json(c_line: int, c_col: int, c_end_line: int, c_end_col: int) -> string",
     "doc": "LSP 跨模块定位：combined 坐标（1-based）→ 所属模块的真实 Location JSON。\napi_* 的 fmeta/smeta/emeta/references 行号都是 combined 坐标（主文件在 combined 最前、\nimport 模块随后、runtime 最后），直接按请求文档 path 构造会跨模块指错文件/行号。\n经 api_mod_loc_of_line 映射回「模块内行号|模块真实路径」，再拼 URI（反斜杠归一为正斜杠）。\n返回 \"\" 表示行号越界（不应发生）。"
+  },
+  "ml": {
+    "kind": "variable",
+    "signature": "let ml = api_mod_loc_of_line(c_line)",
+    "doc": ""
   },
   "mp": {
     "kind": "variable",
@@ -8239,6 +6934,11 @@
     "signature": "pub kimo lsp_sig_param_names(sig: string) -> array<string>",
     "doc": "从函数签名提取参数名列表。\n接受两种形态：编译器元数据 \"fn f(a: int, b: string) -> int\" 与内建表 \"len(s) -> int\"。\n顶层逗号切分时跳过 <> 与嵌套 () 内的逗号（如 dict<int, string>、fn(int, int) -> int）。"
   },
+  "depth": {
+    "kind": "variable",
+    "signature": "let depth = 0",
+    "doc": "找与 lp 配对的右括号"
+  },
   "ad": {
     "kind": "variable",
     "signature": "let ad = 0;   // <> 深度",
@@ -8299,6 +6999,11 @@
     "signature": "let syms = api_collect_symbols()",
     "doc": "普通补全（顶层符号）"
   },
+  "items": {
+    "kind": "variable",
+    "signature": "let items = str_split(syms, \";\")",
+    "doc": ""
+  },
   "detail": {
     "kind": "variable",
     "signature": "let detail = f[2] as string",
@@ -8309,6 +7014,11 @@
     "signature": "pub kimo lsp_resolve_module_file(modseg: string, src: string, uri: string) -> string",
     "doc": "解析 import <modseg...> 对应的模块文件路径（<主文件父目录>/<点分路径>.shadow）"
   },
+  "li": {
+    "kind": "variable",
+    "signature": "let li = 0",
+    "doc": "递归 import（DFS 后序）"
+  },
   "rlen": {
     "kind": "variable",
     "signature": "let rlen = len(rest)",
@@ -8317,6 +7027,16 @@
   "seg0": {
     "kind": "variable",
     "signature": "let seg0 = rest",
+    "doc": ""
+  },
+  "parent": {
+    "kind": "variable",
+    "signature": "let parent = lsp_parent_dir(lsp_uri_to_path(uri))",
+    "doc": ""
+  },
+  "rel": {
+    "kind": "variable",
+    "signature": "let rel = lsp_dots_to_slashes(rest)",
     "doc": ""
   },
   "lsp_module_completion": {
@@ -8338,6 +7058,11 @@
     "kind": "variable",
     "signature": "let defs = lsp_scan_top_defs(modsrc)",
     "doc": "扫描模块内所有顶层定义：函数 / 结构体 / 枚举 / trait / 全局量"
+  },
+  "di": {
+    "kind": "variable",
+    "signature": "let di = 0",
+    "doc": ""
   },
   "line1": {
     "kind": "variable",
@@ -8454,6 +7179,16 @@
     "signature": "let after = substr2(ln, p + len(pat), len(ln))",
     "doc": ""
   },
+  "q": {
+    "kind": "variable",
+    "signature": "let q = k + 1",
+    "doc": "跳过 '='/':' 与空白，取到类型起点"
+  },
+  "cq": {
+    "kind": "variable",
+    "signature": "let cq = 0",
+    "doc": "闭包 MIR 补取：缓存命中时 TC bodies 跳过 → lambda 不提升 → __closure_<n> fd 不在\nprog.funcs → 循环不消费其 MIR，闭包定义留在队列尾部 → link undefined symbol: __closure_0。\n补取命中模块队列中所有未消费的 __closure_ 前缀 MirFunc 加入 mfuncs（cg_gen_program 发射）。"
+  },
   "typename": {
     "kind": "variable",
     "signature": "let typename = str_trim(substr2(ty, 0, j))",
@@ -8468,6 +7203,11 @@
     "kind": "variable",
     "signature": "let bo = str_index_of(header, \"{\")",
     "doc": ""
+  },
+  "idx": {
+    "kind": "variable",
+    "signature": "let idx: int = 0",
+    "doc": "解析数字索引"
   },
   "lsp_doc_at_line": {
     "kind": "function",
@@ -8529,6 +7269,11 @@
     "signature": "pub kimo lsp_parent_dir(p: string) -> string",
     "doc": ""
   },
+  "si": {
+    "kind": "variable",
+    "signature": "let si = 0",
+    "doc": "struct 字段"
+  },
   "cut": {
     "kind": "variable",
     "signature": "let cut = si",
@@ -8543,6 +7288,11 @@
     "kind": "function",
     "signature": "pub kimo lsp_document_link_json(src: string, doc_uri: string) -> string",
     "doc": "import 行 → DocumentLink（目标 = 主目录/<点分路径>.shadow）"
+  },
+  "semi": {
+    "kind": "variable",
+    "signature": "let semi = str_index_of(line, \";\")",
+    "doc": "分号可选（与 parser 一致：`if (ps_at(TOK_SEMICOLON)==1) ps_adv();`）。\n0.3 起 `import foo` 与 `import foo;` 均合法；此处若强制要求 ';'，\n无分号的 import 会被静默忽略 → 模块不加载 → 报一堆 undefined function/unknown struct。"
   },
   "target_path": {
     "kind": "variable",
@@ -8594,6 +7344,11 @@
     "signature": "let prev_ok = 1",
     "doc": ""
   },
+  "pc": {
+    "kind": "variable",
+    "signature": "let pc = substr2(ln, ci - 1, ci)",
+    "doc": ""
+  },
   "next_ok": {
     "kind": "variable",
     "signature": "let next_ok = 0",
@@ -8633,6 +7388,11 @@
     "kind": "variable",
     "signature": "let cancel_id = lsp_json_str(params, \"id\")",
     "doc": ""
+  },
+  "td": {
+    "kind": "variable",
+    "signature": "let td = lsp_json_get(params, \"textDocument\")",
+    "doc": "文本位置参数提取"
   },
   "changes": {
     "kind": "variable",
@@ -8723,6 +7483,11 @@
     "kind": "variable",
     "signature": "let hloc = lsp_combined_loc_json(hl, hc, hl, hc + 1)",
     "doc": "跨模块：引用行号是 combined 坐标 → 映射回引用所在模块的真实路径与模块内行号"
+  },
+  "base": {
+    "kind": "variable",
+    "signature": "let base = main_path_join(project_root, module)",
+    "doc": "① 主模块自身：首段匹配主目录下的一级目录/文件"
   },
   "prefix": {
     "kind": "variable",
@@ -8822,6 +7587,11 @@
   "seen": {
     "kind": "variable",
     "signature": "let seen: array<string> = []",
+    "doc": ""
+  },
+  "dup": {
+    "kind": "variable",
+    "signature": "let dup = 0",
     "doc": ""
   },
   "a0": {
@@ -9004,6 +7774,11 @@
     "signature": "let open_line = stack_lines[ns - 1] as int",
     "doc": ""
   },
+  "nw": {
+    "kind": "variable",
+    "signature": "let nw: array<int> = []",
+    "doc": "弹出"
+  },
   "lsp_inlay_hint_json": {
     "kind": "function",
     "signature": "pub kimo lsp_inlay_hint_json() -> string",
@@ -9042,6 +7817,26 @@
   "h3": {
     "kind": "variable",
     "signature": "let h3 = substr2(ln, j + 1, j + 4)",
+    "doc": ""
+  },
+  "c3": {
+    "kind": "variable",
+    "signature": "let c3 = substr2(h3, 2, 3)",
+    "doc": ""
+  },
+  "e1": {
+    "kind": "variable",
+    "signature": "let e1 = c1 + c1",
+    "doc": ""
+  },
+  "e2": {
+    "kind": "variable",
+    "signature": "let e2 = c2 + c2",
+    "doc": ""
+  },
+  "e3": {
+    "kind": "variable",
+    "signature": "let e3 = c3 + c3",
     "doc": ""
   },
   "lsp_is_hex_str": {
@@ -9112,6 +7907,1211 @@
   "lsp_run": {
     "kind": "function",
     "signature": "pub kimo lsp_run() -> void",
+    "doc": ""
+  },
+  "main_lsp_active": {
+    "kind": "variable",
+    "signature": "let main_lsp_active: int = 0",
+    "doc": "全局：LSP 模式标志（--lsp 入口置 1）。\nLSP 的 stdout 是 JSON-RPC 帧通道，任何裸文本输出都会破坏帧协议\n（VSCode 报 \"Header must provide a Content-Length property\"）；\n模块/编译错误在 LSP 模式经 SH-MOD001 等诊断通道呈现，不走 eprint。"
+  },
+  "main_machine_mode": {
+    "kind": "variable",
+    "signature": "let main_machine_mode: int = 0",
+    "doc": "机器可读模式（--diag-json 等供 LSP 异步 worker 消费）：置 1 时放宽面向人的 lint\n检查（如 dsb 名↔文件名一致性），保证 worker 对任意临时副本都能产出合法 JSON，\n绝不让裸报错文本污染 stdout（否则 LSP 把它当诊断 JSON 解析 → 连接断开）。"
+  },
+  "main_diag_fast": {
+    "kind": "variable",
+    "signature": "pub let main_diag_fast: int = 0",
+    "doc": "快诊断模式（--diag-fast，LSP 异步 worker 的「即时语法反馈」通道）：置 1 时\nmain_load_combined 跳过永不变的 30KB runtime_lib，且 api_check 只做 lex+parse\n（不类型检查）。语法错误（如缺分号）以 ~100ms 而非 ~1.4s 反馈。完整类型检查仍由\n普通 --diag-json worker 异步补齐。默认 0 → 与 --diag-json 完全一致，固定点安全。"
+  },
+  "main_set_diag_fast": {
+    "kind": "function",
+    "signature": "pub kimo main_set_diag_fast(v: int) -> void { main_diag_fast = v; }",
+    "doc": "跨包接口：供 lsp 包做进程内快诊断时切换 runtime_lib 跳过标志（parse-only 不需要 runtime_lib）。"
+  },
+  "main_eprint": {
+    "kind": "function",
+    "signature": "kimo main_eprint(s: string) -> void",
+    "doc": "打印错误消息。CLI 模式写 stdout；LSP 模式抑制（stdout 是帧通道，禁止裸输出）。"
+  },
+  "main_join": {
+    "kind": "function",
+    "signature": "kimo main_join(parts: array<string>) -> string",
+    "doc": "拼接多个字符串（用 str_join 避免内存问题，原则 9）"
+  },
+  "main_loaded": {
+    "kind": "variable",
+    "signature": "let main_loaded: array<string> = []",
+    "doc": "============ import 递归加载 + runtime 注入（Phase 7c）============\n0.4 编译任何程序（含自身）时，把 runtime_lib.shadow + 全部 import 模块源码\n拼接成 combined source，再进编译管线。顺序：runtime 在前（提供 shadow_* 定义），\nimport 依赖其次（被依赖者先出现），主文件最后（保留其 dsb）。\n除主文件外每个文件的 dsb 声明行删除（0.3 parse 要求 dsb 是文件第一条语句，\n拼接后重复 dsb 会报 SH-PARSE007）。import 行保留（parse 收集但 TC 不重新加载）。"
+  },
+  "main_parts": {
+    "kind": "variable",
+    "signature": "let main_parts: array<string> = []",
+    "doc": ""
+  },
+  "main_read_or_empty": {
+    "kind": "function",
+    "signature": "kimo main_read_or_empty(path: string) -> string",
+    "doc": "读文件，不存在返回 \"\""
+  },
+  "main_sbg_name": {
+    "kind": "variable",
+    "signature": "let main_sbg_name: string = \"\";              // [package] name（无 sbg = \"\"）",
+    "doc": "============ Phase 11：§3.8 模块/包机制（import 解析） ============\n§3.8.3 算法：import a.b.c → 首段 a = 模块名，剩余 b/c = 包路径。\n  ① 主模块自身：a 匹配主目录下的一级目录/文件（自举前提 B：core/lexer/parser…）；\n  ② shadow.sbg [deps]：a 匹配依赖名 → 依赖目录下解析（.spk 留 Phase 12）；\n  ③ 失败 → 报错 + 候选提示（对标 Go \"no required module provides package\"）。\n包级 DAG 循环检测：main_path_stack（当前 DFS 路径，push/pop）+ main_compiled（只加不减）。\n  菱形依赖：c 在 compiled 命中 → 跳过；不在 path_stack → 不构成环。\n目录=包：<pkg>.shadow 文件缺失时，<pkg>/ 目录存在 → 加载目录下全部 .shadow\n  （插入排序保证确定性，避免 FindFirstFile 顺序影响 fixed-point）。"
+  },
+  "main_sbg_deps_names": {
+    "kind": "variable",
+    "signature": "let main_sbg_deps_names: array<string> = []; // [deps] 依赖名（import 首段）",
+    "doc": ""
+  },
+  "main_sbg_deps_paths": {
+    "kind": "variable",
+    "signature": "let main_sbg_deps_paths: array<string> = []; // [deps] 路径（相对主目录；目录或 .spk）",
+    "doc": ""
+  },
+  "main_sbg_deps_versions": {
+    "kind": "variable",
+    "signature": "let main_sbg_deps_versions: array<string> = []; // [deps] 版本约束（\"\"=任意，semver）",
+    "doc": ""
+  },
+  "main_native_sources": {
+    "kind": "variable",
+    "signature": "let main_native_sources: array<string> = [];    // .cpp/.c 绝对路径（解包缓存目录下）",
+    "doc": "P0-2：库自带 native 文件 — 从 .spk 包内 shadow.sbg 的 [native] 节收集。\nmain_link_exe 把 sources 编译为 .o 并追加到 clang++ 链接命令。"
+  },
+  "main_native_links": {
+    "kind": "variable",
+    "signature": "let main_native_links: array<string> = [];      // -l 库名",
+    "doc": ""
+  },
+  "main_native_link_dirs": {
+    "kind": "variable",
+    "signature": "let main_native_link_dirs: array<string> = [];  // -L 搜索路径（绝对）",
+    "doc": ""
+  },
+  "main_compiled": {
+    "kind": "variable",
+    "signature": "let main_compiled: array<string> = [];       // 已编译文件 key（相对主目录，只加不减）",
+    "doc": ""
+  },
+  "main_path_stack": {
+    "kind": "variable",
+    "signature": "let main_path_stack: array<string> = [];     // 当前 DFS 路径（push/pop）",
+    "doc": ""
+  },
+  "main_resolved": {
+    "kind": "variable",
+    "signature": "let main_resolved: array<string> = [];       // 一次 import 解析出的文件 key 列表",
+    "doc": ""
+  },
+  "main_resolved_roots": {
+    "kind": "variable",
+    "signature": "let main_resolved_roots: array<string> = []; // 与 main_resolved 平行：每个文件的 project_root",
+    "doc": ""
+  },
+  "main_resolved_ns": {
+    "kind": "variable",
+    "signature": "let main_resolved_ns: array<string> = [];    // 与 main_resolved 平行：命名空间覆盖（dep/SPK 场景，空=由 key 派生）",
+    "doc": ""
+  },
+  "main_import_err": {
+    "kind": "variable",
+    "signature": "let main_import_err: string = \"\";            // 解析错误消息（非空即失败）",
+    "doc": ""
+  },
+  "main_g_lu_cache": {
+    "kind": "variable",
+    "signature": "let main_g_lu_cache: int = 1",
+    "doc": "§3.7 债务①：兼容/严格双轨已删除，0.5 恒严格态，不再有 main_g_strict 开关。\nPhase 11 .lu 函数级增量缓存开关（性能开关，不是语义双轨）。\n\n曾以「私有符号 mangle 改写不可跳过」为由置 0。复核后该理由不成立：\n缓存命中只跳过 tc_check_bodies 里的 **函数体检查**（type_checker.shadow:tc_ns_is_valid），\n而 mangle 发生在 Pass 1 声明注册（tc_reg_name_for + fd.name 回写），命中与否都照常执行。\n真正的阻塞点是另外两条，均已在本次修复：\n  ① 闭包用全局顺序计数器命名（__closure_<n>），编号随「跳过了哪些模块」漂移\n     → 改为按模块独立编号 __closure_<mod>_<n>（type_checker.shadow tc_closure_seq_next）。\n  ② 泛型判定按模块文本扫描，看不见使用方模块的实例化点\n     → 改为 AST 全程序判定 main_prog_has_generic + main_cache_revoke。\n另配套把缓存键世代从 v9_s6 提到 v10_s1，物理隔离 0.4 兼容态写下的旧缓存。"
+  },
+  "main_std_root": {
+    "kind": "variable",
+    "signature": "let main_std_root: string = \"\"",
+    "doc": "L3+ 内置标准库根目录（编译器自带 src/），用于 `import std.iter` 等。\n0.3 有此回退（main_std_dir），0.4 重写模块解析时遗漏 → `import std.xxx`\n在任意非编译器项目里都解析不到，报 \"no required module provides package\"。\n由 main_load_combined 从 argv[0] 目录向上探测 src/std/iter.shadow 得到。"
+  },
+  "tc_mod_ns": {
+    "kind": "variable",
+    "signature": "let tc_mod_ns: array<string> = []",
+    "doc": "§3.8 兼容态命名空间：每个被加载模块在 combined 源中的「起始行」（1-based）。\n由 main_load_combined 填充，供类型检查器归因每个定义为所属命名空间（FQN 解析用）。\n纯叠加层：不影响拼接出的源码内容，故不会改变编译器自举产物。"
+  },
+  "tc_mod_starts": {
+    "kind": "variable",
+    "signature": "let tc_mod_starts: array<int> = []",
+    "doc": ""
+  },
+  "tc_mod_dsb_alias": {
+    "kind": "variable",
+    "signature": "let tc_mod_dsb_alias: array<string> = []",
+    "doc": "兼容态 dsb 别名：dsb 名 → 路径派生名（0.3 用例 _dotqual_mod 文件以 dotqual_mod 访问）。\n与 tc_mod_ns 平行；严格态（路径模型）不记录。注入 tc_set_mod_dsbmap。"
+  },
+  "tc_mod_dsb_path": {
+    "kind": "variable",
+    "signature": "let tc_mod_dsb_path: array<string> = []",
+    "doc": ""
+  },
+  "main_mod_srcs": {
+    "kind": "variable",
+    "signature": "let main_mod_srcs: array<string> = []",
+    "doc": "Phase 11 函数级增量缓存（.lu）：每模块源码全文 + 源文件路径（与 tc_mod_ns 平行）。\n缓存命中模块 = 源码 djb2 hash 与 .lu 一致 → 函数体检查 + hir/mir 跳过（MIR 从缓存加载）。"
+  },
+  "main_mod_paths": {
+    "kind": "variable",
+    "signature": "let main_mod_paths: array<string> = []",
+    "doc": ""
+  },
+  "main_mod_dsb_line": {
+    "kind": "variable",
+    "signature": "let main_mod_dsb_line: array<int> = []",
+    "doc": "LSP 跨模块定位：每模块磁盘文件中的 dsb 行号（1-based；0=无 dsb 行）。\nimport 模块拼接进 combined 时 keep_dsb=0 会去掉该行，导致 combined 行号比磁盘少 1；\nmain_mod_loc_of_line 换算时按此补偿（主文件 keep_dsb=1 保留 dsb，记 0 不补偿）。"
+  },
+  "main_g_valid": {
+    "kind": "variable",
+    "signature": "let main_g_valid: array<int> = []",
+    "doc": "缓存命中标志（与 tc_mod_ns 平行，1=本次编译该模块函数体/hir/mir 可跳过）"
+  },
+  "main_mod_sigs": {
+    "kind": "variable",
+    "signature": "let main_mod_sigs: array<string> = []",
+    "doc": "依赖指纹：每模块签名 hash（与 tc_mod_ns 平行）+ 全程序世界签名指纹（本次编译现算）"
+  },
+  "main_wsig": {
+    "kind": "variable",
+    "signature": "let main_wsig: string = \"\"",
+    "doc": ""
+  },
+  "tc_mod_imp_ns": {
+    "kind": "variable",
+    "signature": "let tc_mod_imp_ns: array<string> = []",
+    "doc": "严格态（Phase 15）：每模块的 import 列表（与 tc_mod_imp_ns 平行），值已是命名空间（. 分隔）"
+  },
+  "tc_mod_imp_list": {
+    "kind": "variable",
+    "signature": "let tc_mod_imp_list: array<array<string>> = []",
+    "doc": ""
+  },
+  "main_cur_ns": {
+    "kind": "variable",
+    "signature": "let main_cur_ns: string = \"\"",
+    "doc": ""
+  },
+  "main_mem_main_src": {
+    "kind": "variable",
+    "signature": "let main_mem_main_src: string = \"\"",
+    "doc": "LSP 内存主模块注入：api_load_combined（compile_api）在编译前设置；\nmain_collect_module 读取后用内存缓冲区覆盖磁盘主文件内容（实现“用编辑器缓冲区编译”）。"
+  },
+  "main_mem_main_key": {
+    "kind": "variable",
+    "signature": "let main_mem_main_key: string = \"\"",
+    "doc": ""
+  },
+  "main_bslash": {
+    "kind": "function",
+    "signature": "kimo main_bslash(path: string) -> string",
+    "doc": "统一分隔符为 \\"
+  },
+  "main_path_join": {
+    "kind": "function",
+    "signature": "kimo main_path_join(root: string, rel: string) -> string",
+    "doc": "路径拼接：任一侧为空时**不能**产生分隔符。\nproject_root 为空是常态——主文件以裸文件名给出（`shadow main.shadow`，CWD 即工程根）时\n主目录推导结果就是 \"\"；直接 root + \"\\\\\" + key 会拼成 \"\\main.shadow\"（盘符根绝对路径），\n模块一律读不到。同理 dir_key 为空时会拼出尾随分隔符。"
+  },
+  "main_in_path_stack": {
+    "kind": "function",
+    "signature": "kimo main_in_path_stack(key: string) -> int",
+    "doc": "key 是否在当前 DFS 路径上（循环检测）"
+  },
+  "main_in_compiled": {
+    "kind": "function",
+    "signature": "kimo main_in_compiled(key: string) -> int",
+    "doc": "key 是否已编译（去重）"
+  },
+  "main_path_pop": {
+    "kind": "function",
+    "signature": "kimo main_path_pop() -> void",
+    "doc": "从 path_stack 弹出栈顶（0.3 无数组 pop，重建）"
+  },
+  "main_key_to_ns": {
+    "kind": "function",
+    "signature": "kimo main_key_to_ns(key: string) -> string",
+    "doc": "文件路径 key → 命名空间（core\\ast.shadow → core.ast；main.shadow → main）"
+  },
+  "ext": {
+    "kind": "variable",
+    "signature": "let ext = substr2(s, n - 7, n)",
+    "doc": ""
+  },
+  "main_record_mod": {
+    "kind": "function",
+    "signature": "kimo main_record_mod(ns: string) -> void",
+    "doc": "记录当前模块在 combined 源中的起始行（1-based），供命名空间树归因。\n在即将追加某模块内容之前调用（main_parts 的当前长度 + 1 即首行行号）。"
+  },
+  "tc_mod_imp_record": {
+    "kind": "function",
+    "signature": "kimo tc_mod_imp_record(owner: string, target: string) -> void",
+    "doc": "记录模块 owner 对 target 的 import（target 已是命名空间 . 分隔）"
+  },
+  "lst": {
+    "kind": "variable",
+    "signature": "let lst = tc_mod_imp_list[i] as array<string>",
+    "doc": ""
+  },
+  "main_parse_sbg": {
+    "kind": "function",
+    "signature": "kimo main_parse_sbg(sbg_src: string) -> void",
+    "doc": "解析 shadow.sbg（TOML 微子集）：[package] name/version/abi_version + [deps] name=\"path\"\n结果写入全局 main_sbg_*；sbg_src 为空则重置为无清单状态。"
+  },
+  "section": {
+    "kind": "variable",
+    "signature": "let section = \"\"",
+    "doc": ""
+  },
+  "close": {
+    "kind": "variable",
+    "signature": "let close: int = -1",
+    "doc": "找 }"
+  },
+  "eq": {
+    "kind": "variable",
+    "signature": "let eq = str_index_of(t, \"=\")",
+    "doc": ""
+  },
+  "dep_name": {
+    "kind": "variable",
+    "signature": "let dep_name = substr2(section, 5, len(section))",
+    "doc": "[deps.<name>] 表：path / version（semver 约束）"
+  },
+  "didx": {
+    "kind": "variable",
+    "signature": "let didx = -1",
+    "doc": ""
+  },
+  "main_load_sbg": {
+    "kind": "function",
+    "signature": "kimo main_load_sbg(project_root: string) -> void",
+    "doc": "从主文件目录读 shadow.sbg 并解析（无则重置）"
+  },
+  "main_dep_path_of": {
+    "kind": "function",
+    "signature": "kimo main_dep_path_of(module: string) -> string",
+    "doc": "dep 路径查表：import 首段 → 命中依赖则返回 dep 路径（相对主目录），否则 \"\""
+  },
+  "main_dep_version_of": {
+    "kind": "function",
+    "signature": "kimo main_dep_version_of(module: string) -> string",
+    "doc": "dep 版本约束查表（\"\"=任意）"
+  },
+  "main_sbg_version_of": {
+    "kind": "function",
+    "signature": "kimo main_sbg_version_of(sbg_src: string) -> string",
+    "doc": "读 shadow.sbg 的 [package] version（SPK 缓存解包后调用）"
+  },
+  "main_str_in": {
+    "kind": "function",
+    "signature": "kimo main_str_in(arr: array<string>, s: string) -> int",
+    "doc": "字符串是否已在数组中（native 收集去重用）"
+  },
+  "main_collect_native_from_sbg": {
+    "kind": "function",
+    "signature": "kimo main_collect_native_from_sbg(sbg_src: string, base_dir: string) -> void",
+    "doc": "P0-2：从 shadow.sbg 源码收集 [native] 节：\n  [native]\n  sources   = [\"native/calc_bind.cpp\"]   # 相对包根，编译为 .o 进链接\n  links     = [\"mylib\"]                  # -l 库名\n  link_dirs = [\"lib\"]                    # 相对包根，-L 搜索路径\n幂等去重：main_spk_ensure 会被多条路径重复调用（依赖清单加载一次、import 解析再一次），\n若无条件追加，同一个 .cpp 会被编成 _native_0.o 与 _native_1.o 一起进链接器 →\nlld-link \"duplicate symbol\"。按完整路径/库名去重。"
+  },
+  "full": {
+    "kind": "variable",
+    "signature": "let full = main_path_join(project_root, key)",
+    "doc": "§3.8 记录本文件所属命名空间及其起始行。\n模块名一律用路径派生名（key_to_ns：nsdemo/geom.shadow → nsdemo.geom；严格态 Java\n路径模型 pa/lib.shadow 与 pb/lib.shadow 各自独立命名空间）。\n兼容态另记录 dsb 名 → 路径名映射（0.3 用例 import 名可带下划线前缀 _dotqual_mod，\n访问用 dsb 名 dotqual_mod.X；tc_ns_slot 按别名替换前缀）。"
+  },
+  "main_ver_match": {
+    "kind": "function",
+    "signature": "kimo main_ver_match(constraint: string, version: string) -> int",
+    "doc": "版本约束是否满足（\"\"/* 任意；否则与 version 精确相等；^/>= 等 semver 约束\n随 Phase 12 完整 semver 集成，先支持精确与通配）"
+  },
+  "main_spk_ensure": {
+    "kind": "function",
+    "signature": "kimo main_spk_ensure(project_root: string, module: string, dep_path: string, ver_constraint: string) -> string",
+    "doc": "SPK 依赖解包到全局版本化缓存（对标 GOMODCACHE）：\n  $SHADOW_HOME/pkg/mod/<module>@<version>/\n幂等：最终缓存目录存在（含 shadow.sbg）→ 复用；否则解包 + 校验 + 落位。\n返回缓存目录绝对路径；失败返回 \"\"。"
+  },
+  "home": {
+    "kind": "variable",
+    "signature": "let home = env_get(\"SHADOW_HOME\")",
+    "doc": ""
+  },
+  "cache_root": {
+    "kind": "variable",
+    "signature": "let cache_root = home + \"\\\\pkg\\\\mod\"",
+    "doc": ""
+  },
+  "spk_full": {
+    "kind": "variable",
+    "signature": "let spk_full = main_path_join(project_root, main_bslash(dep_path))",
+    "doc": "dep_path 相对 project_root；转绝对"
+  },
+  "tmp_dir": {
+    "kind": "variable",
+    "signature": "let tmp_dir = cache_root + \"\\\\\" + module + \"@_tmp\"",
+    "doc": "临时解包目录"
+  },
+  "sbg_src": {
+    "kind": "variable",
+    "signature": "let sbg_src = main_read_or_empty(tmp_dir + \"\\\\shadow.sbg\")",
+    "doc": "读 version"
+  },
+  "version": {
+    "kind": "variable",
+    "signature": "let version = main_sbg_version_of(sbg_src)",
+    "doc": ""
+  },
+  "final_dir": {
+    "kind": "variable",
+    "signature": "let final_dir = cache_root + \"\\\\\" + module + \"@\" + version",
+    "doc": ""
+  },
+  "stamp": {
+    "kind": "variable",
+    "signature": "let stamp = final_dir + \"\\\\.spk_hash\"",
+    "doc": "内容戳：仅靠「目录已存在」判定会导致**同版本号重打包永不刷新**\n（发布方改了代码但没升 version → 消费方永远编译旧源码）。\n用 spk 文件内容 hash 做戳，不一致则重新解包覆盖。"
+  },
+  "main_lock_write": {
+    "kind": "function",
+    "signature": "kimo main_lock_write(project_root: string) -> void",
+    "doc": "shadow.lock：记录解析出的依赖 (module@version=path)"
+  },
+  "content": {
+    "kind": "variable",
+    "signature": "let content = str_join(lines, \"\\n\")",
+    "doc": ""
+  },
+  "main_collect_dir": {
+    "kind": "function",
+    "signature": "kimo main_collect_dir(dir_key: string, project_root: string) -> int",
+    "doc": "目录=包：dir_key（相对主目录）下全部 .shadow 追加到 main_resolved（插入排序，确定性）"
+  },
+  "entries": {
+    "kind": "variable",
+    "signature": "let entries = file_list_dir(full)",
+    "doc": ""
+  },
+  "names": {
+    "kind": "variable",
+    "signature": "let names = str_split(entries, \";\")",
+    "doc": ""
+  },
+  "mkey": {
+    "kind": "variable",
+    "signature": "let mkey = nm",
+    "doc": "dir_key 为空表示 project_root 自身就是包目录（SPK 解包根）：\n不能拼成 \"\\\\nm\"，否则 full 出现双反斜杠、命名空间带前导点"
+  },
+  "rb": {
+    "kind": "variable",
+    "signature": "let rb = main_resolved_roots[k2] as string",
+    "doc": ""
+  },
+  "main_rest_to_rel": {
+    "kind": "function",
+    "signature": "kimo main_rest_to_rel(rest: string) -> string",
+    "doc": "§3.8.3 Java 路径模型：import a.b.c 的 b.c 是**嵌套目录**（点号=目录分隔符），\n必须按 \".\" 拆成 b\\c，而非当单个文件名 b.c.shadow。故 rest 先经 main_rest_to_rel 转换。\n  文件级：base\\<rel>.shadow；目录=包：base\\<rel>\\ 下全部 .shadow\n  key_prefix = base 相对主目录的 key 前缀（\"\"=主目录本身）\n命中追加到 main_resolved；返回命中数。"
+  },
+  "main_resolve_in_base": {
+    "kind": "function",
+    "signature": "kimo main_resolve_in_base(base: string, key_prefix: string, rest: string, project_root: string) -> int",
+    "doc": ""
+  },
+  "fkey": {
+    "kind": "variable",
+    "signature": "let fkey = \"\"",
+    "doc": ""
+  },
+  "dkey": {
+    "kind": "variable",
+    "signature": "let dkey = \"\"",
+    "doc": ""
+  },
+  "main_resolve_import": {
+    "kind": "function",
+    "signature": "kimo main_resolve_import(import_path: string, project_root: string) -> int",
+    "doc": "§3.8.3 完整解析：import_path（点分）→ 填充 main_resolved（相对主目录的 key）"
+  },
+  "module": {
+    "kind": "variable",
+    "signature": "let module = parts[0] as string",
+    "doc": ""
+  },
+  "mfile": {
+    "kind": "variable",
+    "signature": "let mfile = main_path_join(project_root, module + \".shadow\")",
+    "doc": "单段 import a：先试 a.shadow 文件，再试 a/ 目录（目录=包）"
+  },
+  "is_spk": {
+    "kind": "variable",
+    "signature": "let is_spk = 0",
+    "doc": ""
+  },
+  "dln": {
+    "kind": "variable",
+    "signature": "let dln = len(dep)",
+    "doc": ""
+  },
+  "dext": {
+    "kind": "variable",
+    "signature": "let dext = substr2(dep, dln - 4, dln)",
+    "doc": ""
+  },
+  "ver_constraint": {
+    "kind": "variable",
+    "signature": "let ver_constraint = main_dep_version_of(module)",
+    "doc": "SPK 依赖（§3.8.4）：解包到全局版本化缓存，从缓存目录解析"
+  },
+  "cache_dir": {
+    "kind": "variable",
+    "signature": "let cache_dir = main_spk_ensure(project_root, module, dep, ver_constraint)",
+    "doc": ""
+  },
+  "pre_n": {
+    "kind": "variable",
+    "signature": "let pre_n = len(main_resolved)",
+    "doc": "0.5 严格态：文件读取用相对 cache_dir 的 key，命名空间覆盖为 import 路径"
+  },
+  "dep_key": {
+    "kind": "variable",
+    "signature": "let dep_key = main_bslash(dep)",
+    "doc": ""
+  },
+  "base2": {
+    "kind": "variable",
+    "signature": "let base2 = main_path_join(project_root, dep_key)",
+    "doc": ""
+  },
+  "sbase": {
+    "kind": "variable",
+    "signature": "let sbase = main_path_join(main_std_root, module)",
+    "doc": ""
+  },
+  "e4": {
+    "kind": "variable",
+    "signature": "let e4 = e3 + module",
+    "doc": ""
+  },
+  "main_import_target": {
+    "kind": "function",
+    "signature": "kimo main_import_target(line: string) -> string",
+    "doc": "解析一行（已 trim）是否为 import 语句；是则返回模块路径（如 \"core.const\"），否则 \"\""
+  },
+  "endp": {
+    "kind": "variable",
+    "signature": "let endp = len(line)",
+    "doc": ""
+  },
+  "main_is_dsb_line": {
+    "kind": "function",
+    "signature": "kimo main_is_dsb_line(line: string) -> int",
+    "doc": "去 dsb 行：整行 trim 后以 \"dsb \" 开头"
+  },
+  "d4": {
+    "kind": "variable",
+    "signature": "let d4 = substr2(t, 0, 4)",
+    "doc": ""
+  },
+  "main_basename_of": {
+    "kind": "function",
+    "signature": "kimo main_basename_of(key: string) -> string",
+    "doc": "取文件 basename（不含目录与 .shadow 扩展名）：a\\b\\c.shadow -> c"
+  },
+  "last": {
+    "kind": "variable",
+    "signature": "let last = -1",
+    "doc": ""
+  },
+  "main_dsb_of": {
+    "kind": "function",
+    "signature": "kimo main_dsb_of(src: string) -> string",
+    "doc": "提取源码首个 dsb 声明名：dsb xxx; -> xxx（无则返回 \"\"）"
+  },
+  "main_collect_module": {
+    "kind": "function",
+    "signature": "kimo main_collect_module(project_root: string, key: string, keep_dsb: int, ns_override: string) -> int",
+    "doc": "模块化收集：key 为相对 project_root 的文件路径。\n顺序：先拼接本文件内容（keep_dsb=1 保留 dsb，仅主文件），再 DFS 递归 import\n（依赖内容跟在调用者之后；0.3 声明收集无顺序问题，TC Pass1 先收集再检查）。\n循环检测：path_stack 命中 → 报 circular；compiled 命中 → 跳过（菱形依赖合法）。"
+  },
+  "my_ns": {
+    "kind": "variable",
+    "signature": "let my_ns = main_key_to_ns(key)",
+    "doc": ""
+  },
+  "bnm": {
+    "kind": "variable",
+    "signature": "let bnm = main_basename_of(key)",
+    "doc": ""
+  },
+  "dsb_ln": {
+    "kind": "variable",
+    "signature": "let dsb_ln = 0",
+    "doc": "LSP 跨模块定位：记录本模块磁盘文件中的 dsb 行号（keep_dsb=0 时拼接会去掉该行，\ncombined 行号比磁盘少 1；主文件 keep_dsb=1 保留 dsb，记 0 不补偿）。"
+  },
+  "dlines": {
+    "kind": "variable",
+    "signature": "let dlines = str_split(src, \"\\n\")",
+    "doc": ""
+  },
+  "imp": {
+    "kind": "variable",
+    "signature": "let imp = main_import_target(t)",
+    "doc": ""
+  },
+  "rr": {
+    "kind": "variable",
+    "signature": "let rr = main_resolved_roots[ri] as string",
+    "doc": ""
+  },
+  "rns": {
+    "kind": "variable",
+    "signature": "let rns = \"\"",
+    "doc": ""
+  },
+  "main_exe_dir": {
+    "kind": "function",
+    "signature": "kimo main_exe_dir(arg0: string) -> string",
+    "doc": "取 argv[0] 所在目录（无分隔符返回 \"\"）"
+  },
+  "main_set_mem_main": {
+    "kind": "function",
+    "signature": "pub kimo main_set_mem_main(src: string, key: string) -> void",
+    "doc": "加载主文件 + runtime + 全部 import，返回 combined source\nmain_path：主文件路径（可含目录）；arg0：argv[0]（编译器自身路径）\nLSP 内存主模块注入接口（compile_api.api_load_combined 调用）"
+  },
+  "main_main_key": {
+    "kind": "function",
+    "signature": "pub kimo main_main_key(main_path: string) -> string",
+    "doc": "计算主文件在模块图中的 key（与 main_collect_module 顶层 key 一致），\n供 api_load_combined 注入内存主模块。注意与 main_load_combined 的 key 推导保持同步。"
+  },
+  "main_import_err_str": {
+    "kind": "function",
+    "signature": "pub kimo main_import_err_str() -> string { return main_import_err; }",
+    "doc": "LSP/API 取模块加载错误串（import 解析失败时诊断用）"
+  },
+  "main_load_combined": {
+    "kind": "function",
+    "signature": "pub kimo main_load_combined(main_path: string, arg0: string) -> string",
+    "doc": ""
+  },
+  "file_rel": {
+    "kind": "variable",
+    "signature": "let file_rel = \"\"",
+    "doc": ""
+  },
+  "sxd": {
+    "kind": "variable",
+    "signature": "let sxd = main_exe_dir(arg0)",
+    "doc": ""
+  },
+  "stry": {
+    "kind": "variable",
+    "signature": "let stry = 0",
+    "doc": ""
+  },
+  "rt_path": {
+    "kind": "variable",
+    "signature": "let rt_path = \"src\\\\runtime\\\\runtime_lib.shadow\"",
+    "doc": "3. runtime_lib.shadow 定位：①exe 上级的 src/runtime（build\\shadow.exe → ../src/runtime）\n   ②主文件同目录 runtime/ ③CWD 相对 src/runtime"
+  },
+  "exe_dir": {
+    "kind": "variable",
+    "signature": "let exe_dir = main_exe_dir(arg0)",
+    "doc": ""
+  },
+  "cand": {
+    "kind": "variable",
+    "signature": "let cand = exe_dir + \"\\\\..\\\\src\\\\runtime\\\\runtime_lib.shadow\"",
+    "doc": ""
+  },
+  "cand2": {
+    "kind": "variable",
+    "signature": "let cand2 = main_path_join(dir, \"runtime\\\\runtime_lib.shadow\")",
+    "doc": ""
+  },
+  "rt_src": {
+    "kind": "variable",
+    "signature": "let rt_src = main_read_or_empty(rt_path)",
+    "doc": ""
+  },
+  "rt_dsb": {
+    "kind": "variable",
+    "signature": "let rt_dsb = 0",
+    "doc": "LSP 跨模块定位：runtime 拼接同样去 dsb 行，记录其行号用于坐标补偿"
+  },
+  "rt_dl": {
+    "kind": "variable",
+    "signature": "let rt_dl = str_split(rt_src, \"\\n\")",
+    "doc": ""
+  },
+  "rdi": {
+    "kind": "variable",
+    "signature": "let rdi = 0",
+    "doc": ""
+  },
+  "rt_lines": {
+    "kind": "variable",
+    "signature": "let rt_lines = str_split(rt_src, \"\\n\")",
+    "doc": ""
+  },
+  "l3": {
+    "kind": "variable",
+    "signature": "let l3 = rt_lines[ri] as string",
+    "doc": ""
+  },
+  "main_hash_src": {
+    "kind": "function",
+    "signature": "kimo main_hash_src(s: string) -> string",
+    "doc": "djb2 64 位 hash（与 0.3 sig_hash_source 同款），返回十进制字符串（与 .lu 存储一致）\n⚠️ 必须用 rt_get_byte 取字节：不同版本编译器的字符串语义可能不同，\n   否则缓存键会互相读不到（用 rt_get_byte 保证语义一致）。\n   rt_get_byte 是 C 层函数（固定宿主 runtime_for_selfhost.o），两代编译器语义一致。"
+  },
+  "main_prog_has_generic": {
+    "kind": "function",
+    "signature": "kimo main_prog_has_generic(prog: Program) -> int",
+    "doc": "泛型检测：源码中是否存在泛型声明（<T> / <T, U> / <K: 约束 / <A B 等）。\n用「<」后紧跟大写字母（A-Z）判定：任何泛型参数名首字符必然大写（语言约定）。\n⚠️ 宁可误伤（注释/字符串里的 \"<X\" 触发 → 放弃缓存 → 只损失性能），不可漏判：\n   泛型模块命中 .lu 缓存 → TC bodies 跳过 → 单态化（mono worklist）不执行 →\n   特化函数（first__T_int_string）不生成 → 调用点 declare-only → link undefined。\n   旧实现只匹配 \"<T:\" \"<T>\" \"<T \"，漏掉 \"<T,\" \"<K,\" \"<A,\" 等（cg_generic_fn_multi 回归）。\n§3.7 债务④：泛型 × 增量缓存的判定，从「按模块文本扫描」升级为「按 AST 全程序判定」。\n\n旧实现 main_has_generic(src) 扫本模块源码里 `<` 后跟 A-Z，两头都不准：\n  · 漏（致命）：**实例化点**在使用方模块，而 `Box<int>` / `array<string>` / `id(5)`\n    （小写类型实参或全靠推断）都扫不出 `<A-Z` → 使用方模块被判定\"无泛型\"→ 命中缓存\n    → 函数体检查跳过 → tc_mono_instantiate 不执行 → 特化函数不生成，\n    而缓存 MIR 里的调用点仍指向 `id__T_int` → **link undefined**。\n  · 溢（无害）：`a < B` 这类比较被误判，只损失一次缓存。\n\n新判定：只要**整个程序**存在任何泛型定义（func / struct / enum / trait / impl 方法\n带 type_params），就对所有模块弃用缓存；一个泛型定义都没有 → 任何模块都不可能触发\n单态化 → 缓存安全。判据落在 AST 上，与源码写法（大小写、空格、注释）完全无关。\n编译器自身源码无泛型定义 → 自举场景仍全量命中，缓存收益不受影响。"
+  },
+  "tm": {
+    "kind": "variable",
+    "signature": "let tm = td.methods[mi] as FuncDef",
+    "doc": ""
+  },
+  "main_cache_revoke": {
+    "kind": "function",
+    "signature": "kimo main_cache_revoke() -> void",
+    "doc": "撤销本轮全部缓存命中（AST 级判定发现泛型定义时调用）。\nmain_cache_setup 在 parse 之前运行（拿不到 AST），因此采用「先乐观命中、\n拿到 AST 后再撤销」的两段式；撤销必须同时清 main_g_valid 与 TC 的 valid_ns。"
+  },
+  "main_is_func_head": {
+    "kind": "function",
+    "signature": "kimo main_is_func_head(t: string) -> int",
+    "doc": "该行是否函数头（impl / trait 内的方法同样以 kimo 开头）"
+  },
+  "main_sig_of_src": {
+    "kind": "function",
+    "signature": "kimo main_sig_of_src(src: string) -> string",
+    "doc": "提取模块「声明签名」文本：保留顶层声明头、struct 字段、enum 变体、impl/trait 方法头，\n丢弃全部函数体。逐行扫描并维护大括号深度；字符串/字符字面量与 // 、/* */ 注释内的\n括号不计数（否则 `let s = \"{\";` 会让深度永久失步 → 后续签名被整段跳过 → 危险的漏检）。"
+  },
+  "skip_depth": {
+    "kind": "variable",
+    "signature": "let skip_depth = -1;     // >=0：正在跳过函数体，值为该函数体的外层深度",
+    "doc": ""
+  },
+  "pending_func": {
+    "kind": "variable",
+    "signature": "let pending_func = 0;    // 多行函数签名续行中（`)` 与 `{` 不在函数头那一行）",
+    "doc": ""
+  },
+  "in_block": {
+    "kind": "variable",
+    "signature": "let in_block = 0;        // 跨行块注释 /* */",
+    "doc": ""
+  },
+  "has_code": {
+    "kind": "variable",
+    "signature": "let has_code = 0;    // 本行是否含有效代码（排除空行/纯注释行）",
+    "doc": ""
+  },
+  "in_str": {
+    "kind": "variable",
+    "signature": "let in_str = 0",
+    "doc": ""
+  },
+  "in_chr": {
+    "kind": "variable",
+    "signature": "let in_chr = 0",
+    "doc": ""
+  },
+  "d0": {
+    "kind": "variable",
+    "signature": "let d0 = depth",
+    "doc": ""
+  },
+  "tn": {
+    "kind": "variable",
+    "signature": "let tn = len(t)",
+    "doc": ""
+  },
+  "main_mod_idx_of_line": {
+    "kind": "function",
+    "signature": "kimo main_mod_idx_of_line(line: int) -> int",
+    "doc": "行 → 模块索引（全局版 tc_module_of_line；tc_mod_starts 已由 main_load_combined 填充）"
+  },
+  "best": {
+    "kind": "variable",
+    "signature": "let best = -1",
+    "doc": ""
+  },
+  "best_start": {
+    "kind": "variable",
+    "signature": "let best_start = -1",
+    "doc": ""
+  },
+  "st": {
+    "kind": "variable",
+    "signature": "let st = mk_named_type(TYPE_STRUCT, sd.name)",
+    "doc": "严格态：用注册名（mangled）作 inferred_type，保证与注解/字段类型比较一致"
+  },
+  "main_mod_loc_of_line": {
+    "kind": "function",
+    "signature": "pub kimo main_mod_loc_of_line(line: int) -> string",
+    "doc": "LSP 跨模块定位：combined 行号 → \"模块内行号|模块真实路径\"。\n主文件在 combined 最前（tc_mod_starts[0]=1，行号不偏移），import 模块随后、runtime 最后。\nimport 模块/runtime 拼接时去掉 dsb 行（keep_dsb=0）→ combined 行号比磁盘少 1；\n按 main_mod_dsb_line 补偿：combined 行号 ≥ dsb 行号时 +1（该行之后所有行都少 1）。\n返回 \"\" 表示越界（不应发生）；路径为 main_path_join 产物（可能混合 \\ 与 /，消费方自行归一）。"
+  },
+  "main_mod_in_src": {
+    "kind": "function",
+    "signature": "kimo main_mod_in_src(idx: int) -> int",
+    "doc": "模块源文件是否启用 .lu 缓存。\n曾按路径白名单限定（src/ 与 pkg/mod/），但那个闸门对**正确性毫无贡献**：\n命中判定是「自身源码 hash 匹配 AND 世界签名 WSIG 匹配」，路径只用来生成缓存键。\n白名单反而让真实项目失效——平铺布局（main.shadow 与库并列、无 src/ 目录）永远命不中，\n裸文件名调用（project_root=\"\" → 路径 \"main.shadow\"）同样命不中。\n现改为：只要路径非空即可缓存。路径变化只会造成一次 miss，不会造成错误命中。\n用户代码与编译器自身源码同等对待（函数级缓存对用户代码同样生效——大项目编译加速）。\n正确性由 main_cache_sem（缓存语义版本）保证：TC/codegen 检查逻辑变化 → sem 变 →\n旧键（lu_cache/<sem>_<hash>.lu）整体失效 → 全量 TC（不漏报类型错误）。"
+  },
+  "main_lu_key": {
+    "kind": "function",
+    "signature": "kimo main_lu_key(path: string) -> string",
+    "doc": ".lu 缓存键：独立目录 build/lu_cache/（0.4 专用，与 s03 的源码旁 .lu(v8) 互不干扰）\n键 = <缓存语义版本>_<源文件路径 djb2>（路径变 → 新键 → 首次 miss 全量一次）\n⚠️ main_cache_sem 是正确性关键：任何改变 TC/codegen 语义的修改（新增检查、改类型推断、\n修 bug 改变接受/拒绝集合）都必须 bump 它，否则旧缓存命中会跳过函数体检查 → 漏报类型错误。\n当前值 = \"v10_s1\"。\n⚠️ 为什么从 v9_s6 跳到 v10_s1（必须跳，不是美观问题）：\n  磁盘上遗留的 v9_s6_*.lu 是 **0.4 兼容态**写的——那时私有符号不按模块 mangle，\n  MIR 里的函数名/调用名与 0.5 严格态（__mod_<ns>__<name>）完全不同族。\n  0.5 若沿用同一键，会把 0.4 的缓存当成自己的命中 → 符号名全线错配 → link undefined。\n  大版本位 v10 = \"0.5 严格态 mangle 世代\"，与 0.4 世代物理隔离。"
+  },
+  "main_cache_setup": {
+    "kind": "function",
+    "signature": "kimo main_cache_setup() -> any",
+    "doc": "编译开始：检查每模块 .lu 缓存有效性。\n返回 queues：array<any>，元素 = 命中模块的 MirFunc[]（按模块序，供消费）\n副作用：main_g_valid[i]=1（命中）、tc_set_valid_ns(命中 ns 列表)（TC bodies 跳过）"
+  },
+  "queues": {
+    "kind": "variable",
+    "signature": "let queues = main_cache_setup()",
+    "doc": "Phase 11：缓存 setup（命中模块的 MIR 队列 + valid 注入）"
+  },
+  "qi": {
+    "kind": "variable",
+    "signature": "let qi = 0",
+    "doc": ""
+  },
+  "mods": {
+    "kind": "variable",
+    "signature": "let mods: array<any> = []",
+    "doc": "---- Pass 1：算每模块自身 hash 与签名 hash，顺带把 .lu 载入备用 ----\n优化：源码未变的模块直接复用 .lu 里存的 sig（避免每次全量重扫签名）；\n      只有源码变了的模块才现算 —— 「改一行」场景下现算量 = 1 个文件。"
+  },
+  "ownh": {
+    "kind": "variable",
+    "signature": "let ownh: array<string> = []",
+    "doc": ""
+  },
+  "oh": {
+    "kind": "variable",
+    "signature": "let oh = main_hash_src(src)",
+    "doc": ""
+  },
+  "acc": {
+    "kind": "variable",
+    "signature": "let acc: array<string> = []",
+    "doc": "---- 折叠世界签名指纹（含命名空间与顺序，模块增删/换位同样失效）----"
+  },
+  "valid": {
+    "kind": "variable",
+    "signature": "let valid: array<string> = []",
+    "doc": "---- Pass 2：命中判定（自身源码未变 AND 世界签名未变）----"
+  },
+  "parts2": {
+    "kind": "variable",
+    "signature": "let parts2 = str_split(mir_cache_mod_hash(mod), \"|\")",
+    "doc": ""
+  },
+  "main_take_cached_mir": {
+    "kind": "function",
+    "signature": "kimo main_take_cached_mir(idx: int, queues: any, cpos: array<int>) -> MirFunc",
+    "doc": "从模块缓存队列取下一条 MirFunc（按上次存储顺序消费）"
+  },
+  "main_lu_store": {
+    "kind": "function",
+    "signature": "kimo main_lu_store(new_mirs: any, new_globs: any) -> void",
+    "doc": "编译结束：对 src/ 下缓存未命中的模块写 .lu（下一次编译命中）"
+  },
+  "hfield": {
+    "kind": "variable",
+    "signature": "let hfield = main_hash_src(src) + \"|\" + sig + \"|\" + main_wsig",
+    "doc": ""
+  },
+  "main_compile_source": {
+    "kind": "function",
+    "signature": "kimo main_compile_source(source: string, file: string) -> string",
+    "doc": "编译源文件为 LLVM IR 文本；成功返回 IR，失败返回 \"\"\n输入：完整源码（含 runtime 拼接后的 combined）、文件名"
+  },
+  "cpos": {
+    "kind": "variable",
+    "signature": "let cpos: array<int> = []",
+    "doc": ""
+  },
+  "t1": {
+    "kind": "variable",
+    "signature": "let t1 = c_clock()",
+    "doc": ""
+  },
+  "t2": {
+    "kind": "variable",
+    "signature": "let t2 = c_clock()",
+    "doc": ""
+  },
+  "n_funcs_pre_tc": {
+    "kind": "variable",
+    "signature": "let n_funcs_pre_tc = len(prog.funcs)",
+    "doc": "TC 前函数数：TC 会追加泛型特化（add_num__T_long）与闭包提升（__closure_n）。\n这些追加函数没有 .lu 缓存 MIR，若按模块缓存命中走 use_cache 会取到队列里别的函数\n的 MIR → 定义丢失（IR 只有 declare 无 define → link undefined / add ptr 等）。"
+  },
+  "cfi": {
+    "kind": "variable",
+    "signature": "let cfi = 0",
+    "doc": "闭包提升函数合并：__closure_<n> 由 TC 收集到 tc_g_closure_funcs（闭包字面量提升），\n但 codegen 只发射 prog.funcs——不合并则 link 报 undefined symbol: __closure_0。\n闭包 fd 已通过 tc_check_stmt 检查（body 合法），直接并入 prog.funcs 参与 lower+发射。"
+  },
+  "cfuncs": {
+    "kind": "variable",
+    "signature": "let cfuncs = tc_closure_funcs_get()",
+    "doc": ""
+  },
+  "already": {
+    "kind": "variable",
+    "signature": "let already = 0",
+    "doc": ""
+  },
+  "af": {
+    "kind": "variable",
+    "signature": "let af = prog.funcs[ai] as FuncDef",
+    "doc": ""
+  },
+  "mfuncs": {
+    "kind": "variable",
+    "signature": "let mfuncs: array<MirFunc> = []",
+    "doc": ""
+  },
+  "new_mirs": {
+    "kind": "variable",
+    "signature": "let new_mirs: array<any> = []",
+    "doc": ""
+  },
+  "new_globs": {
+    "kind": "variable",
+    "signature": "let new_globs: array<any> = []",
+    "doc": ""
+  },
+  "N0": {
+    "kind": "variable",
+    "signature": "let N0 = n_funcs_pre_tc;   // TC 前原始函数数（编译器源码无泛型 → TC 不追加特化；追加段总是重编）",
+    "doc": ""
+  },
+  "t4": {
+    "kind": "variable",
+    "signature": "let t4 = c_clock()",
+    "doc": ""
+  },
+  "fi": {
+    "kind": "variable",
+    "signature": "let fi = 0",
+    "doc": ""
+  },
+  "use_cache": {
+    "kind": "variable",
+    "signature": "let use_cache = 0",
+    "doc": ""
+  },
+  "qq": {
+    "kind": "variable",
+    "signature": "let qq = queues[cq] as array<MirFunc>",
+    "doc": ""
+  },
+  "qpos": {
+    "kind": "variable",
+    "signature": "let qpos = cpos[cq] as int",
+    "doc": ""
+  },
+  "qf": {
+    "kind": "variable",
+    "signature": "let qf = qq[qpos] as MirFunc",
+    "doc": ""
+  },
+  "ggi": {
+    "kind": "variable",
+    "signature": "let ggi = 0",
+    "doc": "globals 按模块分（.lu 存储用）"
+  },
+  "gidx": {
+    "kind": "variable",
+    "signature": "let gidx = main_mod_idx_of_line(gv.loc.line)",
+    "doc": ""
+  },
+  "t5": {
+    "kind": "variable",
+    "signature": "let t5 = c_clock()",
+    "doc": ""
+  },
+  "t6": {
+    "kind": "variable",
+    "signature": "let t6 = c_clock()",
+    "doc": ""
+  },
+  "main_query_mode": {
+    "kind": "function",
+    "signature": "kimo main_query_mode(qflag: string, args: any, n_args: int, flag_idx: int) -> int",
+    "doc": "============ Phase 14：LSP / 查询类 CLI ============\nflag_idx 为 flag 在 args 中的位置；文件与位置参数紧随其后：\n  shadow <file> --check            → flag 在 args[2]，文件用 args[1]\n  shadow --check <file>            → flag 在 args[1]，文件用 args[2]\n  shadow --type-at <f> <l> <c>     → 位置参数 args[3]/args[4]\n  shadow <f> --type-at <f> <l> <c> → 位置参数 args[4]/args[5]"
+  },
+  "i_f": {
+    "kind": "variable",
+    "signature": "let i_f = flag_idx + 1",
+    "doc": ""
+  },
+  "a_f": {
+    "kind": "variable",
+    "signature": "let a_f = args[i_f] as string",
+    "doc": ""
+  },
+  "i_b": {
+    "kind": "variable",
+    "signature": "let i_b = flag_idx - 1",
+    "doc": ""
+  },
+  "a_b": {
+    "kind": "variable",
+    "signature": "let a_b = args[i_b] as string",
+    "doc": ""
+  },
+  "pos_line": {
+    "kind": "variable",
+    "signature": "let pos_line = 0",
+    "doc": "位置参数（--at / --type-at）：flag 后 2/3 个参数"
+  },
+  "pos_col": {
+    "kind": "variable",
+    "signature": "let pos_col = 0",
+    "doc": ""
+  },
+  "pl": {
+    "kind": "variable",
+    "signature": "let pl = args[flag_idx + 2] as string",
+    "doc": ""
+  },
+  "want_refs": {
+    "kind": "variable",
+    "signature": "let want_refs = 0",
+    "doc": ""
+  },
+  "refs_out": {
+    "kind": "variable",
+    "signature": "let refs_out = \"\"",
+    "doc": ""
+  },
+  "sj": {
+    "kind": "variable",
+    "signature": "let sj = 0",
+    "doc": ""
+  },
+  "main_link_exe": {
+    "kind": "function",
+    "signature": "kimo main_link_exe(ir_path: string, obj_path: string, exe_path: string, self_dir: string) -> int",
+    "doc": "从 .ll 生成 .o 并链接为 exe，返回 0 成功\nLLVM 工具链路径从环境变量 LLVM_HOME 读取（无内置默认路径）。"
+  },
+  "llvm_home": {
+    "kind": "variable",
+    "signature": "let llvm_home = env_get(\"LLVM_HOME\")",
+    "doc": ""
+  },
+  "llc": {
+    "kind": "variable",
+    "signature": "let llc = llvm_home + \"\\\\bin\\\\llc.exe\"",
+    "doc": ""
+  },
+  "clang": {
+    "kind": "variable",
+    "signature": "let clang = llvm_home + \"\\\\bin\\\\clang++.exe\"",
+    "doc": ""
+  },
+  "rt_dir": {
+    "kind": "variable",
+    "signature": "let rt_dir = self_dir + \"\\\\rt\\\\\"",
+    "doc": "产物链接 0.5 自研 rt/ 系统调用层（纯 C，仅系统库），不再依赖 C++ runtime。\n产物 .ll 已内嵌 Shadow runtime（main_load_combined 注入的 runtime_lib.shadow）。"
+  },
+  "rt_objs": {
+    "kind": "variable",
+    "signature": "let rt_objs = \"\\\"\" + rt_dir + \"rt_core.o\\\" \\\"\" + rt_dir + \"rt_fs.o\\\" \\\"\" + rt_dir + \"rt_proc.o\\\" \\\"\" +",
+    "doc": ""
+  },
+  "miniz_obj": {
+    "kind": "variable",
+    "signature": "let miniz_obj = self_dir + \"\\\\bootstrap\\\\miniz.o\"",
+    "doc": ""
+  },
+  "cmd1": {
+    "kind": "variable",
+    "signature": "let cmd1 = llc + \" -O0 -filetype=obj \\\"\" + ir_path + \"\\\" -o \\\"\" + obj_path + \"\\\"\"",
+    "doc": "llc -O0 -filetype=obj <ir> -o <obj>\ncmd1：程序路径（llc）不带引号——LLVM_HOME 默认无空格；命令以引号开头会触发\ncmd /c 的引号剥除陷阱（_popen 走 cmd.exe）。文件路径加引号（用户路径可能含空格）。"
+  },
+  "native_objs": {
+    "kind": "variable",
+    "signature": "let native_objs: array<string> = []",
+    "doc": "P0-2：先把 .spk 包 [native] sources 声明的 .cpp/.c 编译为 .o\n输出到 <obj_path>_native_<n>.o（与 .obj 同目录，必定可写；避免依赖 cwd 下的 build/）"
+  },
+  "nsrc": {
+    "kind": "variable",
+    "signature": "let nsrc = main_native_sources[ni] as string",
+    "doc": ""
+  },
+  "nobj": {
+    "kind": "variable",
+    "signature": "let nobj = obj_path + \"_native_\" + int_to_str(ni) + \".o\"",
+    "doc": ""
+  },
+  "ncmd": {
+    "kind": "variable",
+    "signature": "let ncmd = clang + \" -std=c++20 -O0 -c \\\"\" + nsrc + \"\\\" -o \\\"\" + nobj + \"\\\" -D_CRT_SECURE_NO_WARNINGS 2>&1\"",
+    "doc": ""
+  },
+  "nrc": {
+    "kind": "variable",
+    "signature": "let nrc = rt_sys_exec(ncmd)",
+    "doc": ""
+  },
+  "cmd2": {
+    "kind": "variable",
+    "signature": "let cmd2 = clang + \" -std=c++17 \\\"\" + obj_path + \"\\\" \" + rt_objs + \" \\\"\" + miniz_obj + \"\\\"\"",
+    "doc": "cmd2：clang 不带引号（同 cmd1，避免 cmd /c 引号剥除陷阱）；文件/库路径加引号"
+  },
+  "oi": {
+    "kind": "variable",
+    "signature": "let oi = 0",
+    "doc": ""
+  },
+  "ldi": {
+    "kind": "variable",
+    "signature": "let ldi = 0",
+    "doc": ""
+  },
+  "lki": {
+    "kind": "variable",
+    "signature": "let lki = 0",
+    "doc": ""
+  },
+  "r2": {
+    "kind": "variable",
+    "signature": "let r2 = rt_sys_exec(cmd2)",
+    "doc": ""
+  },
+  "ci2": {
+    "kind": "variable",
+    "signature": "let ci2 = 0",
+    "doc": "native .o 是中间产物，链接结束即可清理（成功/失败都清）"
+  },
+  "main": {
+    "kind": "function",
+    "signature": "kimo main() -> int",
+    "doc": "主入口"
+  },
+  "arg1": {
+    "kind": "variable",
+    "signature": "let arg1 = args[1] as string",
+    "doc": ""
+  },
+  "i_st": {
+    "kind": "variable",
+    "signature": "let i_st = 1",
+    "doc": "---- 统一扫描：--strict 任意位置生效（严格态唯一触发方式；查询/编译路径共用）----"
+  },
+  "i2": {
+    "kind": "variable",
+    "signature": "let i2 = 1",
+    "doc": "---- Phase 14：LSP/查询类 CLI（flag 可在 args[1] 或文件之后）----"
+  },
+  "src_dir": {
+    "kind": "variable",
+    "signature": "let src_dir = args[2] as string",
+    "doc": ""
+  },
+  "out_spk": {
+    "kind": "variable",
+    "signature": "let out_spk = args[3] as string",
+    "doc": ""
+  },
+  "zrc": {
+    "kind": "variable",
+    "signature": "let zrc = zip_pack(src_dir, out_spk)",
+    "doc": ""
+  },
+  "spk": {
+    "kind": "variable",
+    "signature": "let spk = args[2] as string",
+    "doc": ""
+  },
+  "out_dir": {
+    "kind": "variable",
+    "signature": "let out_dir = args[3] as string",
+    "doc": ""
+  },
+  "sbg_path": {
+    "kind": "variable",
+    "signature": "let sbg_path = dir + \"\\\\shadow.sbg\"",
+    "doc": ""
+  },
+  "i0": {
+    "kind": "variable",
+    "signature": "let i0 = len(dir) - 1",
+    "doc": ""
+  },
+  "sbg": {
+    "kind": "variable",
+    "signature": "let sbg = \"[package]\\nname = \\\"\" + name + \"\\\"\\nversion = \\\"0.1.0\\\"\\nabi_version = 1\\n\\n[deps]\\n\"",
+    "doc": ""
+  },
+  "wrc": {
+    "kind": "variable",
+    "signature": "let wrc = file_write(sbg_path, sbg)",
+    "doc": ""
+  },
+  "i_s": {
+    "kind": "variable",
+    "signature": "let i_s = 2",
+    "doc": "--strict：唯一严格态触发方式（Phase 15）；dsb 行恢复纯 `dsb <name>;` 语义，不再承载 strict 关键字\n（统一扫描已在查询分派前执行，此处保留向后兼容）"
+  },
+  "main_file": {
+    "kind": "variable",
+    "signature": "let main_file = arg1",
+    "doc": "文件参数：arg1 若为 flag（如 `shadow --strict foo.shadow`），取第一个非 flag 参数"
+  },
+  "i_f2": {
+    "kind": "variable",
+    "signature": "let i_f2 = 2",
+    "doc": ""
+  },
+  "a_f2": {
+    "kind": "variable",
+    "signature": "let a_f2 = args[i_f2] as string",
+    "doc": ""
+  },
+  "out_path": {
+    "kind": "variable",
+    "signature": "let out_path = \"\"",
+    "doc": "解析参数：找 -o 或 --run"
+  },
+  "do_run": {
+    "kind": "variable",
+    "signature": "let do_run = 0",
+    "doc": ""
+  },
+  "ir_path": {
+    "kind": "variable",
+    "signature": "let ir_path = out_path",
+    "doc": "确定输出路径"
+  },
+  "exe_path": {
+    "kind": "variable",
+    "signature": "let exe_path = main_file + \".exe\"",
+    "doc": ""
+  },
+  "obj_path": {
+    "kind": "variable",
+    "signature": "let obj_path = main_file + \".obj\"",
+    "doc": ""
+  },
+  "self_dir": {
+    "kind": "variable",
+    "signature": "let self_dir = main_exe_dir(args[0] as string)",
+    "doc": ""
+  },
+  "link_rc": {
+    "kind": "variable",
+    "signature": "let link_rc = main_link_exe(ir_path, obj_path, exe_path, self_dir)",
+    "doc": "编译器自身所在目录（rt 层与其同目录）"
+  },
+  "run_cmd": {
+    "kind": "variable",
+    "signature": "let run_cmd = \"\\\"\" + exe_path + \"\\\"\"",
+    "doc": "运行"
+  },
+  "ol": {
+    "kind": "variable",
+    "signature": "let ol = len(out)",
     "doc": ""
   },
   "mir_blocks": {
@@ -14583,5 +14583,310 @@
     "kind": "function",
     "signature": "pub kimo tc_check_program_strict(prog: Program) -> int",
     "doc": "兼容别名：历史调用点（LSP/API）沿用 tc_check_program_strict 名字；0.5 与 tc_check_program 等价。"
+  },
+  "println": {
+    "kind": "builtin",
+    "signature": "println(...args) -> void",
+    "doc": "向标准输出打印并换行，参数个数不定（variadic）。"
+  },
+  "print": {
+    "kind": "builtin",
+    "signature": "print(...args) -> void",
+    "doc": "向标准输出打印，参数个数不定（variadic）。"
+  },
+  "to_string": {
+    "kind": "builtin",
+    "signature": "to_string(x) -> string",
+    "doc": "把值转换为字符串。"
+  },
+  "int_to_str": {
+    "kind": "builtin",
+    "signature": "int_to_str(i: int) -> string",
+    "doc": "整数转十进制字符串。"
+  },
+  "long_to_str": {
+    "kind": "builtin",
+    "signature": "long_to_str(i: long) -> string",
+    "doc": "long 转十进制字符串。"
+  },
+  "float_to_str": {
+    "kind": "builtin",
+    "signature": "float_to_str(f: float) -> string",
+    "doc": "float 转字符串。"
+  },
+  "double_to_str": {
+    "kind": "builtin",
+    "signature": "double_to_str(f: double) -> string",
+    "doc": "double 转字符串。"
+  },
+  "bool_to_str": {
+    "kind": "builtin",
+    "signature": "bool_to_str(b: bool) -> string",
+    "doc": "布尔转字符串（\"true\"/\"false\"）。"
+  },
+  "char_to_str": {
+    "kind": "builtin",
+    "signature": "char_to_str(c: char) -> string",
+    "doc": "字符转长度为 1 的字符串。"
+  },
+  "array_push": {
+    "kind": "builtin",
+    "signature": "array_push(arr, ...items) -> array",
+    "doc": "向数组末尾追加元素，返回数组本身；参数不定长（variadic）。"
+  },
+  "substr2": {
+    "kind": "builtin",
+    "signature": "substr2(s: string, start: int, end: int) -> string",
+    "doc": "取子串 [start, end)（左闭右开）。"
+  },
+  "str_replace": {
+    "kind": "builtin",
+    "signature": "str_replace(s: string, from: string, to: string) -> string",
+    "doc": "把 s 中首次出现的 from 替换为 to。"
+  },
+  "str_trim": {
+    "kind": "builtin",
+    "signature": "str_trim(s: string) -> string",
+    "doc": "去除字符串首尾空白。"
+  },
+  "str_to_upper": {
+    "kind": "builtin",
+    "signature": "str_to_upper(s: string) -> string",
+    "doc": "转大写。"
+  },
+  "str_to_lower": {
+    "kind": "builtin",
+    "signature": "str_to_lower(s: string) -> string",
+    "doc": "转小写。"
+  },
+  "str_char_at": {
+    "kind": "builtin",
+    "signature": "str_char_at(s: string, i: int) -> string",
+    "doc": "取第 i 个字符（长度为 1 的字符串）。"
+  },
+  "str_join": {
+    "kind": "builtin",
+    "signature": "str_join(parts: array<string>, sep: string) -> string",
+    "doc": "用分隔符 sep 把字符串数组拼接成一个字符串。"
+  },
+  "str_format": {
+    "kind": "builtin",
+    "signature": "str_format(fmt: string, ...args) -> string",
+    "doc": "格式化字符串。"
+  },
+  "str_eq": {
+    "kind": "builtin",
+    "signature": "str_eq(a: string, b: string) -> int",
+    "doc": "判断两个字符串是否相等，相等返回 1，否则 0。"
+  },
+  "str_contains": {
+    "kind": "builtin",
+    "signature": "str_contains(s: string, sub: string) -> int",
+    "doc": "s 是否包含 sub，包含返回 1，否则 0。"
+  },
+  "str_ends_with": {
+    "kind": "builtin",
+    "signature": "str_ends_with(s: string, suffix: string) -> int",
+    "doc": "s 是否以 suffix 结尾，是返回 1，否则 0。"
+  },
+  "file_write": {
+    "kind": "builtin",
+    "signature": "file_write(path: string, content: string) -> int",
+    "doc": "写文件，成功返回 0，失败 -1。"
+  },
+  "file_exists": {
+    "kind": "builtin",
+    "signature": "file_exists(path: string) -> int",
+    "doc": "文件是否存在，存在返回 1，否则 0。"
+  },
+  "file_delete": {
+    "kind": "builtin",
+    "signature": "file_delete(path: string) -> int",
+    "doc": "删除文件，成功返回 0，失败 -1。"
+  },
+  "dir_create": {
+    "kind": "builtin",
+    "signature": "dir_create(path: string) -> int",
+    "doc": "创建目录，成功返回 0，失败 -1。"
+  },
+  "dir_delete": {
+    "kind": "builtin",
+    "signature": "dir_delete(path: string) -> int",
+    "doc": "删除目录，成功返回 0，失败 -1。"
+  },
+  "dir_exists": {
+    "kind": "builtin",
+    "signature": "dir_exists(path: string) -> int",
+    "doc": "目录是否存在，存在返回 1，否则 0。"
+  },
+  "path_exists": {
+    "kind": "builtin",
+    "signature": "path_exists(path: string) -> int",
+    "doc": "路径是否存在，存在返回 1，否则 0。"
+  },
+  "hashmap_insert": {
+    "kind": "builtin",
+    "signature": "hashmap_insert(map, key, val) -> int",
+    "doc": "写入键值对，成功返回 0。"
+  },
+  "hashmap_contains": {
+    "kind": "builtin",
+    "signature": "hashmap_contains(map, key) -> int",
+    "doc": "字典是否含有 key，有返回 1，否则 0。"
+  },
+  "hashmap_remove": {
+    "kind": "builtin",
+    "signature": "hashmap_remove(map, key) -> int",
+    "doc": "删除 key，成功返回 0。"
+  },
+  "hashmap_size": {
+    "kind": "builtin",
+    "signature": "hashmap_size(map) -> int",
+    "doc": "返回字典条目数。"
+  },
+  "hashmap_free": {
+    "kind": "builtin",
+    "signature": "hashmap_free(map) -> int",
+    "doc": "释放字典。"
+  },
+  "set_add": {
+    "kind": "builtin",
+    "signature": "set_add(s, v) -> int",
+    "doc": "向集合添加元素。"
+  },
+  "set_contains": {
+    "kind": "builtin",
+    "signature": "set_contains(s, v) -> int",
+    "doc": "集合是否含有 v，有返回 1，否则 0。"
+  },
+  "set_remove": {
+    "kind": "builtin",
+    "signature": "set_remove(s, v) -> int",
+    "doc": "从集合移除 v。"
+  },
+  "set_size": {
+    "kind": "builtin",
+    "signature": "set_size(s) -> int",
+    "doc": "返回集合元素数。"
+  },
+  "set_free": {
+    "kind": "builtin",
+    "signature": "set_free(s) -> int",
+    "doc": "释放集合。"
+  },
+  "hashmap_get": {
+    "kind": "builtin",
+    "signature": "hashmap_get(map, key) -> string",
+    "doc": "按 key 取字典值（字符串）。"
+  },
+  "path_join": {
+    "kind": "builtin",
+    "signature": "path_join(...) -> string",
+    "doc": "拼接路径片段。"
+  },
+  "path_dirname": {
+    "kind": "builtin",
+    "signature": "path_dirname(path: string) -> string",
+    "doc": "返回父目录。"
+  },
+  "path_basename": {
+    "kind": "builtin",
+    "signature": "path_basename(path: string) -> string",
+    "doc": "返回文件名。"
+  },
+  "path_normalize": {
+    "kind": "builtin",
+    "signature": "path_normalize(path: string) -> string",
+    "doc": "规范化路径。"
+  },
+  "date_to_str": {
+    "kind": "builtin",
+    "signature": "date_to_str(...) -> string",
+    "doc": "日期格式化为字符串。"
+  },
+  "timestamp_to_str": {
+    "kind": "builtin",
+    "signature": "timestamp_to_str(...) -> string",
+    "doc": "时间戳格式化为字符串。"
+  },
+  "nanotimestamp_to_str": {
+    "kind": "builtin",
+    "signature": "nanotimestamp_to_str(...) -> string",
+    "doc": "纳秒时间戳格式化为字符串。"
+  },
+  "zip_list": {
+    "kind": "builtin",
+    "signature": "zip_list(...) -> string",
+    "doc": "列出压缩包条目（分号分隔字符串）。"
+  },
+  "content_hash": {
+    "kind": "builtin",
+    "signature": "content_hash(...) -> string",
+    "doc": "计算内容哈希（hex 字符串）。"
+  },
+  "zip_pack": {
+    "kind": "builtin",
+    "signature": "zip_pack(...) -> int",
+    "doc": "打包压缩，成功返回 0，失败 -1。"
+  },
+  "zip_unpack": {
+    "kind": "builtin",
+    "signature": "zip_unpack(...) -> int",
+    "doc": "解包压缩，成功返回 0，失败 -1。"
+  },
+  "file_read": {
+    "kind": "builtin",
+    "signature": "file_read(path: string) -> string",
+    "doc": "读取整个文件内容为字符串。"
+  },
+  "file_list_dir": {
+    "kind": "builtin",
+    "signature": "file_list_dir(path: string) -> string",
+    "doc": "列出目录条目（分号分隔字符串）。"
+  },
+  "str_index_of": {
+    "kind": "builtin",
+    "signature": "str_index_of(s: string, sub: string) -> int",
+    "doc": "返回子串 sub 在 s 中首次出现的位置，未找到返回 -1。"
+  },
+  "str_split": {
+    "kind": "builtin",
+    "signature": "str_split(s: string, sep: string) -> array<string>",
+    "doc": "按分隔符 sep 切分字符串，返回字符串数组。"
+  },
+  "hashmap_new": {
+    "kind": "builtin",
+    "signature": "hashmap_new() -> dict",
+    "doc": "新建一个字典（ShadowDict）。"
+  },
+  "set_new": {
+    "kind": "builtin",
+    "signature": "set_new() -> set",
+    "doc": "新建一个集合。"
+  },
+  "parse_int": {
+    "kind": "builtin",
+    "signature": "parse_int(s: string) -> int",
+    "doc": "字符串解析为整数。"
+  },
+  "parse_long": {
+    "kind": "builtin",
+    "signature": "parse_long(s: string) -> long",
+    "doc": "字符串解析为 long。"
+  },
+  "parse_float": {
+    "kind": "builtin",
+    "signature": "parse_float(s: string) -> double",
+    "doc": "字符串解析为浮点数。"
+  },
+  "parse_bool": {
+    "kind": "builtin",
+    "signature": "parse_bool(s: string) -> bool",
+    "doc": "字符串解析为布尔。"
+  },
+  "str": {
+    "kind": "builtin",
+    "signature": "str(x) -> string",
+    "doc": "把值转为字符串（通用转换）。"
   }
 }

@@ -314,12 +314,15 @@ function createLanguageClient(compilerPath: string): LanguageClient {
                 if (word) {
                     const bi = builtinDocs[word];
                     if (bi && bi.signature) {
+                        outputChannel?.appendLine(`[hover] ${word} -> builtin (instant)`);
                         return makeHover(bi);
                     }
                     const local = findLocalDoc(document.getText(), word);
                     if (local) {
+                        outputChannel?.appendLine(`[hover] ${word} -> local doc (instant)`);
                         return makeHover(local);
                     }
+                    outputChannel?.appendLine(`[hover] ${word} -> next(server)`);
                 }
                 return next(document, position, token);
             },
