@@ -25,6 +25,7 @@ import {
     Trace,
 } from 'vscode-languageclient/node';
 import { packSpk, unpackSpk, listSpk } from './spk';
+import { runShadowFile } from './run';
 
 // ============================================================================
 // 模块级变量
@@ -102,6 +103,305 @@ function makeHover(doc: BuiltinDoc): vscode.Hover {
     md.appendCodeblock(doc.signature, 'shadow');
     if (doc.doc) { md.appendMarkdown('\n\n' + doc.doc); }
     return new vscode.Hover(md);
+}
+
+// ============================================================================
+// 符号索引（免 LSP 编译的即时「跳转定义」）
+//   - 首选：独立 C 快前端 cindex.exe（由 shadow-0.5/rt/shadow_index.c 编译，
+//     扫描整个工作区，产出真实坐标 + 签名 + ns + pub 的精确符号表 JSON，毫秒级）
+//   - 回退：TS 正则逐文件扫描（cindex.exe 缺失 / 无工作区文件夹时）
+// ============================================================================
+
+interface SymbolLoc {
+    uri: vscode.Uri;
+    line: number;
+    col: number;        // 0-based character（cindex 的 1-based col 已 -1）
+    kind: string;       // fn | struct | enum | trait | type | global
+    name?: string;
+    ns?: string;
+    sig?: string;
+    isPub?: boolean;
+}
+
+/** 全局符号索引：符号名 -> 所有定义位置（支持跨包 / 同名多候选） */
+const symbolIndex = new Map<string, SymbolLoc[]>();
+
+/** cindex.exe 路径（打包进扩展 bin/，由 activate 初始化） */
+let cindexExePath: string | undefined;
+/** 防抖全量重建定时器（编辑/增删改时合并触发） */
+let cindexRebuildTimer: NodeJS.Timeout | undefined;
+
+function addSymbol(name: string, loc: SymbolLoc): void {
+    const arr = symbolIndex.get(name);
+    if (arr) { arr.push(loc); }
+    else { symbolIndex.set(name, [loc]); }
+}
+
+/** 运行 cindex.exe -w <root>，返回 stdout JSON（失败 reject） */
+function runCindexScan(root: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        if (!cindexExePath) { reject(new Error('cindex.exe 未初始化')); return; }
+        cp.execFile(
+            cindexExePath,
+            ['-w', root],
+            { cwd: root, maxBuffer: 128 * 1024 * 1024, windowsHide: true, timeout: 30000 },
+            (err, stdout, stderr) => {
+                if (err) {
+                    outputChannel?.appendLine(
+                        `[def-index] cindex.exe 运行失败: ${err.message}${stderr ? ' | ' + stderr.slice(0, 300) : ''}`
+                    );
+                    reject(err);
+                    return;
+                }
+                resolve(stdout);
+            }
+        );
+    });
+}
+
+interface CIndexSymbol {
+    file: string;
+    line: number;
+    col: number;
+    kind: string;
+    name: string;
+    is_pub: number;
+    ns: string;
+    sig: string;
+}
+
+/** 解析 cindex 的符号表 JSON，重建内存索引；返回收录符号数 */
+function parseCindexJson(json: string): number {
+    let data: { symbols: CIndexSymbol[] };
+    try {
+        data = JSON.parse(json);
+    } catch (e) {
+        outputChannel?.appendLine(`[def-index] cindex JSON 解析失败: ${e}`);
+        return 0;
+    }
+    symbolIndex.clear();
+    let count = 0;
+    for (const s of data.symbols || []) {
+        let uri: vscode.Uri;
+        try { uri = vscode.Uri.file(s.file); } catch { continue; }
+        const loc: SymbolLoc = {
+            uri,
+            line: s.line,
+            col: Math.max(0, s.col - 1),
+            kind: s.kind,
+            name: s.name,
+            ns: s.ns,
+            sig: s.sig,
+            isPub: s.is_pub === 1,
+        };
+        addSymbol(s.name, loc);
+        count++;
+        // impl 方法带 __impl__<T>__<Tr>__ 前缀：调用处写裸名，额外注册裸名别名
+        if (s.kind === 'fn' && s.name.indexOf('__impl__') >= 0) {
+            const bare = s.name.substring(s.name.lastIndexOf('__') + 2);
+            if (bare && bare !== s.name) { addSymbol(bare, loc); }
+        }
+    }
+    return count;
+}
+
+/** 定义行的识别规则（回退方案，与 scripts/gen-builtin-docs.mjs 保持一致） */
+const defRe: { re: RegExp; kind: string }[] = [
+    { re: /^\s*(?:pub\s+)?kimo\s+([A-Za-z_]\w*)\s*\(/, kind: 'function' },
+    { re: /^\s*(?:pub\s+)?(?:let|const)\s+([A-Za-z_]\w*)/, kind: 'variable' },
+    { re: /^\s*(?:pub\s+)?struct\s+([A-Za-z_]\w*)/, kind: 'struct' },
+    { re: /^\s*(?:pub\s+)?enum\s+([A-Za-z_]\w*)/, kind: 'enum' },
+    { re: /^\s*(?:pub\s+)?trait\s+([A-Za-z_]\w*)/, kind: 'trait' },
+    { re: /^\s*(?:pub\s+)?type\s+([A-Za-z_]\w*)/, kind: 'type' },
+];
+
+/** 扫描单个 .shadow 文件（回退方案：cindex 不可用时逐文件正则扫） */
+function scanFileForSymbols(fileUri: vscode.Uri): void {
+    let text: string;
+    try {
+        text = fs.readFileSync(fileUri.fsPath, 'utf8');
+    } catch {
+        return;
+    }
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        for (const d of defRe) {
+            const m = line.match(d.re);
+            if (!m || !m[1]) { continue; }
+            const name = m[1];
+            const col = line.indexOf(name);
+            const loc: SymbolLoc = {
+                uri: fileUri,
+                line: i,
+                col: col >= 0 ? col : 0,
+                kind: d.kind,
+                name,
+            };
+            addSymbol(name, loc);
+        }
+    }
+}
+
+/** 从索引中移除某文件贡献的全部符号（删除 / 重命名旧路径时调用） */
+function removeUriFromIndex(fileUri: vscode.Uri): void {
+    const key = fileUri.toString();
+    for (const [name, arr] of symbolIndex) {
+        const filtered = arr.filter((l) => l.uri.toString() !== key);
+        if (filtered.length) { symbolIndex.set(name, filtered); }
+        else { symbolIndex.delete(name); }
+    }
+}
+
+/** 增量重扫单个文件（回退方案专用） */
+function reindexFile(fileUri: vscode.Uri): void {
+    if (!fileUri.fsPath.endsWith('.shadow')) { return; }
+    removeUriFromIndex(fileUri);
+    scanFileForSymbols(fileUri);
+}
+
+/** 全量重建索引：cindex 优先，回退正则 */
+async function rebuildSymbolIndex(): Promise<void> {
+    const t0 = Date.now();
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (root && cindexExePath && fs.existsSync(cindexExePath)) {
+        try {
+            const json = await runCindexScan(root);
+            const n = parseCindexJson(json);
+            outputChannel?.appendLine(
+                `[def-index] cindex 全量扫描 ${root}：收录 ${n} 个符号，用时 ${Date.now() - t0}ms（免编译）。`
+            );
+            return;
+        } catch {
+            // 落到正则回退
+        }
+    }
+    symbolIndex.clear();
+    const files = await vscode.workspace.findFiles('**/*.shadow', null, 5000);
+    for (const f of files) { scanFileForSymbols(f); }
+    let total = 0;
+    for (const arr of symbolIndex.values()) { total += arr.length; }
+    outputChannel?.appendLine(
+        `[def-index] 正则回退扫描 ${files.length} 个 .shadow 文件，收录 ${total} 个符号定义，用时 ${Date.now() - t0}ms（免编译）。`
+    );
+}
+
+/** 防抖调度全量重建（编辑/增删改时调用，合并高频触发） */
+function scheduleIndexRebuild(ms = 400): void {
+    if (cindexRebuildTimer) { clearTimeout(cindexRebuildTimer); }
+    cindexRebuildTimer = setTimeout(() => { void rebuildSymbolIndex(); }, ms);
+}
+
+/** 查某名字的全部定义位置，返回 VSCode Location 数组 */
+function findDefinitionLocations(word: string): vscode.Location[] {
+    const locs = symbolIndex.get(word);
+    if (!locs || locs.length === 0) { return []; }
+    return locs.map((l) => new vscode.Location(l.uri, new vscode.Position(l.line, l.col)));
+}
+
+/** 从 C 符号表构造 hover（全局函数的签名即时显示，无需回退 LSP） */
+function symbolDocFor(word: string): BuiltinDoc | undefined {
+    const locs = symbolIndex.get(word);
+    if (!locs || locs.length === 0) { return undefined; }
+    const l = locs[0];
+    if (!l.sig) { return undefined; }
+    let signature = l.sig;
+    if (l.kind === 'global') { signature = `let ${l.name}: ${l.sig}`; }
+    return { kind: l.kind, signature, doc: '' };
+}
+
+/** 初始化 cindex.exe 路径（扩展打包的 bin/cindex.exe），缺失则回退正则索引 */
+function initCindexPath(context: vscode.ExtensionContext): void {
+    const p = path.join(context.extensionPath, 'bin', 'cindex.exe');
+    if (fs.existsSync(p)) {
+        cindexExePath = p;
+        outputChannel?.appendLine(`[def-index] 使用 C 快前端: ${p}`);
+    } else {
+        cindexExePath = undefined;
+        outputChannel?.appendLine('[def-index] 未找到 bin/cindex.exe，回退正则索引。');
+    }
+}
+
+// ============================================================================
+// 静态补全（免 LSP：函数名/类型名/模块成员「c.」基于 C 符号表即时提供，
+// 无需等 LSP 编译；仅变量成员（p.x 需类型推断）回退服务器）
+// ============================================================================
+
+const completionKindMap: Record<string, vscode.CompletionItemKind> = {
+    fn: vscode.CompletionItemKind.Function,
+    struct: vscode.CompletionItemKind.Struct,
+    enum: vscode.CompletionItemKind.Enum,
+    trait: vscode.CompletionItemKind.Interface,
+    type: vscode.CompletionItemKind.TypeParameter,
+    global: vscode.CompletionItemKind.Variable,
+};
+
+/** 剥掉 impl 方法的 __impl__<T>__<Tr>__ 前缀，返回裸名 */
+function bareName(name: string): string {
+    const i = name.lastIndexOf('__');
+    return i >= 0 ? name.substring(i + 2) : name;
+}
+
+/** 内部/可见性标记文案：isPub 来自 cindex 的 is_pub 字段（正则回退路径无此信息，不标记） */
+function symbolDetail(loc: SymbolLoc, isBuiltin = false): string {
+    if (isBuiltin) { return '内部函数（编译器内建）'; }
+    if (loc.isPub === undefined) { return ''; }
+    if (loc.isPub) { return 'pub 符号'; }
+    return '内部函数（模块私有）';
+}
+
+/** 标识符前缀补全：C 符号表（函数/结构体/枚举/特质/类型/全局）+ 内建函数 */
+function identifierItems(prefix: string): vscode.CompletionItem[] {
+    const out: vscode.CompletionItem[] = [];
+    const seen = new Set<string>();
+    for (const [name, locs] of symbolIndex) {
+        if (name.indexOf('__impl__') >= 0) { continue; }   // 裸名别名已在索引
+        if (!name.startsWith(prefix) || seen.has(name)) { continue; }
+        seen.add(name);
+        const loc = locs[0];
+        const kind = completionKindMap[loc.kind] ?? vscode.CompletionItemKind.Text;
+        const item = new vscode.CompletionItem(name, kind);
+        item.insertText = new vscode.SnippetString(loc.kind === 'fn' ? `${name}($0)` : name);
+        item.filterText = name;
+        item.sortText = '0';
+        item.detail = symbolDetail(loc);
+        out.push(item);
+    }
+    for (const name of Object.keys(builtinDocs)) {
+        if (seen.has(name) || !name.startsWith(prefix)) { continue; }
+        const bi = builtinDocs[name];
+        const isFn = bi.kind === 'function';
+        const item = new vscode.CompletionItem(name, isFn ? vscode.CompletionItemKind.Function : vscode.CompletionItemKind.Value);
+        item.insertText = new vscode.SnippetString(isFn ? `${name}($0)` : name);
+        item.filterText = name;
+        item.sortText = '0';
+        item.detail = '内部函数（编译器内建）';
+        out.push(item);
+    }
+    return out;
+}
+
+/** 模块成员补全（mod. 形式）：在 C 符号表中找 ns 属于 mod 的符号（含子包） */
+function moduleMemberItems(mod: string, prefix: string): vscode.CompletionItem[] {
+    const out: vscode.CompletionItem[] = [];
+    const seen = new Set<string>();
+    const nsPrefix = mod + '.';
+    for (const [name, locs] of symbolIndex) {
+        const loc = locs[0];
+        if (!loc.ns) { continue; }
+        if (loc.ns !== mod && !loc.ns.startsWith(nsPrefix)) { continue; }
+        const label = bareName(name);
+        if (seen.has(label) || !label.startsWith(prefix)) { continue; }
+        seen.add(label);
+        const kind = completionKindMap[loc.kind] ?? vscode.CompletionItemKind.Text;
+        const item = new vscode.CompletionItem(label, kind);
+        item.insertText = new vscode.SnippetString(loc.kind === 'fn' ? `${label}($0)` : label);
+        item.filterText = label;
+        item.sortText = '0';
+        item.detail = symbolDetail(loc);
+        out.push(item);
+    }
+    return out;
 }
 
 // ============================================================================
@@ -322,9 +622,58 @@ function createLanguageClient(compilerPath: string): LanguageClient {
                         outputChannel?.appendLine(`[hover] ${word} -> local doc (instant)`);
                         return makeHover(local);
                     }
+                    const cdoc = symbolDocFor(word);
+                    if (cdoc) {
+                        outputChannel?.appendLine(`[hover] ${word} -> cindex sig (instant)`);
+                        return makeHover(cdoc);
+                    }
                     outputChannel?.appendLine(`[hover] ${word} -> next(server)`);
                 }
                 return next(document, position, token);
+            },
+            provideDefinition(document, position, token, next) {
+                const word = shadowWordAt(document, position);
+                if (word) {
+                    const locs = findDefinitionLocations(word);
+                    if (locs.length) {
+                        outputChannel?.appendLine(`[def] ${word} -> ${locs.length} static loc(s) (instant)`);
+                        return locs;
+                    }
+                    outputChannel?.appendLine(`[def] ${word} -> next(server)`);
+                }
+                return next(document, position, token);
+            },
+            // 静态补全：函数名/类型名/模块成员「c.」基于 C 符号表即时返回，
+            // 避免在 main.shadow 等大项目上每次补全都等 LSP 全量编译（可达数百秒）
+            provideCompletionItem(document, position, context, token, next) {
+                const lineText = document.lineAt(position.line).text;
+                const before = lineText.slice(0, position.character);
+                // 模块成员补全（mod. 形式）
+                const dotIdx = before.lastIndexOf('.');
+                if (dotIdx >= 0) {
+                    const mod = before.slice(0, dotIdx).trim();
+                    const prefix = before.slice(dotIdx + 1);
+                    if (/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(mod)) {
+                        const items = moduleMemberItems(mod, prefix);
+                        if (items.length) {
+                            outputChannel?.appendLine(`[completion] ${mod}.${prefix} -> ${items.length} static member(s) (instant)`);
+                            return items;
+                        }
+                    }
+                    outputChannel?.appendLine(`[completion] ${before.slice(-32)} -> next(server)`);
+                    return next(document, position, context, token);
+                }
+                // 标识符前缀补全
+                const m = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(before);
+                const prefix = m ? m[1] : '';
+                if (prefix) {
+                    const items = identifierItems(prefix);
+                    if (items.length) {
+                        outputChannel?.appendLine(`[completion] ${prefix} -> ${items.length} static id(s) (instant)`);
+                        return items;
+                    }
+                }
+                return next(document, position, context, token);
             },
         },
     };
@@ -477,6 +826,7 @@ function registerCommands(
             await startClient(client);
 
             outputChannel?.appendLine('[信息] Shadow 语言服务器已重启。');
+            void rebuildSymbolIndex();
             vscode.window.showInformationMessage('Shadow 语言服务器已重启。');
         })
     );
@@ -679,6 +1029,18 @@ function registerCommands(
             }
         })
     );
+
+    // --- 命令: shadow.runFile ---
+    // 直接点击运行 .shadow 文件：在集成终端中编译并运行（实时输出、支持交互）。
+    context.subscriptions.push(
+        vscode.commands.registerCommand('shadow.runFile', async (uri?: vscode.Uri) => {
+            if (!compilerPath) {
+                vscode.window.showErrorMessage('未找到 shadow.exe，请配置 shadow.compilerPath。');
+                return;
+            }
+            await runShadowFile(compilerPath, uri);
+        })
+    );
 }
 
 // ============================================================================
@@ -707,6 +1069,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     // 加载内置函数文档索引（供 hover 免 LSP 解析即时显示）
     loadBuiltinDocs(context.extensionPath);
+
+    // 初始化 C 快前端 cindex.exe（工作区精确符号表，供跳转定义/hover）
+    initCindexPath(context);
 
     // 检测 shadow.exe 编译器路径
     const compilerPath = detectCompilerPath(context);
@@ -757,6 +1122,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         }
                     });
             }
+        })
+    );
+
+    // 构建免编译符号索引（供 Ctrl+左键即时跳转定义），并监听文件变更做防抖全量重建
+    void rebuildSymbolIndex();
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeTextDocument((e) => {
+            if (e.document.languageId === 'shadow') { scheduleIndexRebuild(); }
+        }),
+        vscode.workspace.onDidCreateFiles((e) => {
+            for (const f of e.files) { if (f.fsPath.endsWith('.shadow')) { scheduleIndexRebuild(); } }
+        }),
+        vscode.workspace.onDidDeleteFiles((e) => {
+            for (const f of e.files) { if (f.fsPath.endsWith('.shadow')) { scheduleIndexRebuild(); } }
+        }),
+        vscode.workspace.onDidRenameFiles((e) => {
+            for (const f of e.files) {
+                if (f.oldUri.fsPath.endsWith('.shadow') || f.newUri.fsPath.endsWith('.shadow')) {
+                    scheduleIndexRebuild();
+                }
+            }
+        }),
+        vscode.commands.registerCommand('shadow.rebuildSymbolIndex', async () => {
+            await rebuildSymbolIndex();
+            vscode.window.showInformationMessage('Shadow 符号索引已重建。');
         })
     );
 

@@ -12,3 +12,10 @@ docs/**
 images/**
 *.md
 !README.md
+.workbuddy/**
+demo_full/**
+test_conflict/**
+test_flat/**
+test_scripts/**
+diag_check.log
+*.vsix.old

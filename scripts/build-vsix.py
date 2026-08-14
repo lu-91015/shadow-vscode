@@ -22,6 +22,7 @@ FILES = [
     "package.json",
     "data/builtin-docs.json",
     "dist/extension.js",
+    "bin/cindex.exe",
     "scripts/gen-builtin-docs.mjs",
     "snippets/shadow.json",
     "syntaxes/shadow.tmLanguage.json",
@@ -34,6 +35,7 @@ CONTENT_TYPES = '''<?xml version="1.0" encoding="utf-8"?>
   <Default Extension="js" ContentType="application/javascript" />
   <Default Extension="mjs" ContentType="application/javascript" />
   <Default Extension="md" ContentType="text/markdown" />
+  <Default Extension="exe" ContentType="application/octet-stream" />
 </Types>
 '''
 

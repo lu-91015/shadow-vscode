@@ -132,6 +132,17 @@
         "command": "shadow.listSpk",
         "title": "Shadow: List SPK Package Contents",
         "category": "Shadow"
+      },
+      {
+        "command": "shadow.rebuildSymbolIndex",
+        "title": "Shadow: Rebuild Symbol Index",
+        "category": "Shadow"
+      },
+      {
+        "command": "shadow.runFile",
+        "title": "Shadow: Run File",
+        "category": "Shadow",
+        "icon": "$(play)"
       }
     ],
     "menus": {
@@ -155,6 +166,14 @@
         {
           "command": "shadow.listSpk",
           "when": "shadow.activated"
+        },
+        {
+          "command": "shadow.rebuildSymbolIndex",
+          "when": "shadow.activated"
+        },
+        {
+          "command": "shadow.runFile",
+          "when": "shadow.activated"
         }
       ],
       "explorer/context": [
@@ -172,6 +191,18 @@
           "command": "shadow.listSpk",
           "when": "resourceExtname == '.spk' && shadow.activated",
           "group": "shadow@2"
+        },
+        {
+          "command": "shadow.runFile",
+          "when": "resourceExtname == '.shadow' && shadow.activated",
+          "group": "shadow@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "shadow.runFile",
+          "when": "resourceExtname == '.shadow'",
+          "group": "navigation"
         }
       ]
     },
